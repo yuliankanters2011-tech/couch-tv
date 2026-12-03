@@ -151,6 +151,9 @@ class MainActivity : Activity() {
             root.setLayerType(View.LAYER_TYPE_HARDWARE, null)
         } else setContentView(root)
         hideSystemBars()
+        // A tablet has no fixed way up: follow its sensor between the two landscape sides, so the home is never
+        // upside down. A TV stays as the manifest says (landscape; it has no sensor to follow).
+        if (notTv) requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
         // smart home (app.couchtv.ha): a new or removed doorbell restarts its watch; a phone that signed
         // in or saved (HaPhone.kt) makes the page read what is set up again, at once
         HomeAssistant.changed = { c -> Doorbell.start(c) }
@@ -388,6 +391,13 @@ class MainActivity : Activity() {
             return true
         }
         return super.dispatchKeyEvent(event)
+    }
+
+    /** A tablet's back gesture (the edge swipe) comes here instead of as a key: the page's Back, as the key is,
+     *  and never leaving the home. (Without this, a swipe back would close the home screen.) */
+    @Suppress("DEPRECATION")
+    override fun onBackPressed() {
+        if (pageReady) js("window.tv && tv.back()")
     }
 
     // ---- settings and the account link from outside (FromComputer.kt says who may send them) ----
@@ -1703,6 +1713,9 @@ class MainActivity : Activity() {
     }
 
     @Volatile private var appCache: List<Pair<ResolveInfo, String>>? = null
+    /** A tablet or phone: an Android TV declares the leanback feature, a tablet never does. Its apps have a
+     *  plain launcher entry and no TV banner, and it can be held either way round in landscape. */
+    private val notTv: Boolean by lazy { !packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK) }
     /** System broadcasts only; Android 13 and newer insist on saying whether other apps may send them (they may not). */
     private fun listenForChanges(filter: android.content.IntentFilter) {
         if (Build.VERSION.SDK_INT >= 33) registerReceiver(packageChanged, filter, android.content.Context.RECEIVER_NOT_EXPORTED)
@@ -1740,7 +1753,10 @@ class MainActivity : Activity() {
             val extra = launcherPkgs.flatMap {
                 packageManager.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setPackage(it), 0)
             }
-            (packageManager.queryIntentActivities(q, 0) + extra)
+            // A tablet or phone has no TV apps: there, every app with a launcher entry is an app to show (the
+            // manifest's <queries> already asks for these, so Android 11 and newer list them). A TV is unchanged.
+            val touchApps = if (notTv) packageManager.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0) else emptyList()
+            (packageManager.queryIntentActivities(q, 0) + extra + touchApps)
                 .filter { it.activityInfo.packageName != packageName }
                 .distinctBy { it.activityInfo.packageName }
                 .map { it to it.loadLabel(packageManager).toString() }

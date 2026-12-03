@@ -2271,7 +2271,9 @@
     if (row < loopFirstRow) loopFirstRow = row;
     if (row > loopFirstRow + 2) loopFirstRow = row - 2;
     loopFirstRow = Math.max(0, Math.min(loopFirstRow, Math.max(0, rows - 3)));
-    grid.style.transform = loopFirstRow ? "translateY(" + (-loopFirstRow * 8.5) + "rem)" : "";
+    // gridDrag is declared with slideDock (typeof, so this part also runs on its own in tests/test_loop_look.js)
+    grid.style.transform = (loopFirstRow ? "translateY(" + (-loopFirstRow * 8.5) + "rem)" : "") +
+      (typeof gridDrag === "number" && gridDrag ? " translateY(" + (-gridDrag) + "px)" : "");
     var from = loopFirstRow * GRID_COLS, to = from + 3 * GRID_COLS;
     for (i = 0; i < gridEls.length; i++) gridEls[i].classList.toggle("off-window", i < from || i >= to);
   }
@@ -4867,6 +4869,7 @@
     if (want === followPkg) return false;
     followPkg = want;
     if (shelfKey() === shelfShown) return false;   // the same cards under the same heading: nothing to redraw
+    shelfFirst = null;   // another app's cards: the row starts where the focus is again
     renderShelf();
     s = Math.max(0, Math.min(s, shelfEls.length - 1));   // the row may have fewer cards now
     // the track still sits where the longer row was scrolled to, and only a press in the row moves it:
@@ -5641,16 +5644,39 @@
 
   // home.dock_banners: the dock shows one row of six; the rows under it sit below the screen and slide
   // up a row at a time as the focus moves down into them (Keep watching fades out meanwhile).
+  // gridDrag is how far a finger has pulled the apps up from where the code has them (0: nobody is pulling).
+  var gridDrag = 0;
+  function dragUp() { return gridDrag ? " translateY(" + (-gridDrag) + "px)" : ""; }
+  // Night with More apps open: the list hangs from the bottom edge and grows upwards, so a list
+  // taller than the room under the header has its first rows off the top of the screen. This says where
+  // the first row's top is before any sliding, so the row in focus can be brought into view (the way
+  // the Classic grid slides up by rows) and a finger can drag the list.
+  function expandedGeom() {
+    var grid = $("grid"), n = gridEls.length, rem = innerWidth / 120;
+    var step = n > GRID_COLS ? gridEls[GRID_COLS].offsetTop - gridEls[0].offsetTop : 0;
+    var base = innerHeight - 2.875 * rem - grid.offsetHeight + (n ? gridEls[0].offsetTop : 0);
+    var head = document.querySelector("header.top");
+    var top = head ? head.getBoundingClientRect().bottom + 1.5 * rem : 12 * rem;   // the list stays under the clock
+    return { step: step, rows: Math.ceil(n / GRID_COLS), base: base, top: top };
+  }
   function slideDock() {
     var apps = $("apps-section") || $("grid").parentNode, el = document.documentElement;
     if (LOOP) { loopPanel(); return; }   // no banners in the Loop look; More apps scrolls by rows instead
     if (!NIGHT) { classicScroll(apps, el); return; }
-    var rows = DOCK_BANNERS && !expanded ? Math.ceil(gridEls.length / GRID_COLS) : 1;
+    if (expanded) {   // More apps: the whole list, slid down as far as it takes to show the row in focus
+      var eg = expandedGeom(), inGrid = zone === "grid" || zone === "gear" || zone === "appmenu";
+      var at = inGrid ? Math.floor(g / GRID_COLS) : eg.rows - 1;
+      el.classList.remove("dock-down");
+      apps.style.bottom = "";
+      apps.style.transform = "translateX(-50%) translateY(" + Math.max(0, eg.top - (eg.base + at * eg.step)) + "px)" + dragUp();
+      return;
+    }
+    var rows = DOCK_BANNERS ? Math.ceil(gridEls.length / GRID_COLS) : 1;
     var row = rows > 1 && (zone === "grid" || zone === "gear" || zone === "appmenu") ? Math.floor(g / GRID_COLS) : 0;
-    el.classList.toggle("dock-down", row > 0);
+    el.classList.toggle("dock-down", row > 0 || gridDrag > 0);
     if (rows <= 1) { apps.style.bottom = ""; apps.style.transform = ""; return; }
     apps.style.bottom = (2.875 - (rows - 1) * BANNER_ROW_REM) + "rem";
-    apps.style.transform = "translateX(-50%) translateY(" + (-row * BANNER_ROW_REM) + "rem)";
+    apps.style.transform = "translateX(-50%) translateY(" + (-row * BANNER_ROW_REM) + "rem)" + dragUp();
   }
 
   // Classic and OLED: eight tiles to a row, and only the first rows fit under the clock. When More apps
@@ -5666,8 +5692,8 @@
       var fit = step > 0 ? Math.max(1, Math.floor((innerHeight - 6 * rem - tileH - apps.offsetTop) / step) + 1) : 1;
       shift = Math.max(0, Math.floor(g / GRID_COLS) - (fit - 1)) * step;
     }
-    el.classList.toggle("grid-scrolled", shift > 0);
-    apps.style.transform = shift > 0 ? "translateY(-" + shift + "px)" : "";
+    el.classList.toggle("grid-scrolled", shift > 0 || gridDrag > 0);
+    apps.style.transform = (shift > 0 ? "translateY(-" + shift + "px)" : "") + dragUp();
   }
 
   // The Night dock tile's width in rem: a square icon, or a 16:9 TV banner as tall as the icon.
@@ -5836,18 +5862,25 @@
     Array.prototype.forEach.call($("people").children, function (el) { el.classList.remove("focus"); });
   }
 
+  // A finger may leave the row somewhere the focus did not put it (shelfFirst, the card at its left
+  // edge, null for "wherever the focus puts it"); shelfDrag is how far it is pulled from there right now.
+  var shelfFirst = null, shelfDrag = 0, shelfNow = null;
   function scrollShelf() {
     var track = $("shelf");
     var el = shelfEls[s];
-    if (!el) { track.style.transform = ""; return; }
+    if (!el) { track.style.transform = ""; shelfFirst = null; shelfDrag = 0; shelfNow = null; return; }
     var step = el.offsetWidth + parseFloat(getComputedStyle(track).columnGap || 0);
     // how many cards fit: three glass cards on the Night look, about five posters on Classic
     var fit = Math.max(1, Math.floor((track.parentNode.clientWidth + step - el.offsetWidth) / step));
+    var most = Math.max(0, shelfEls.length - fit);
     // Night: the row moves on once focus goes past the last card in view; Classic keeps it centred
     var first = NIGHT ? s - fit + 1 : s - 2;
-    first = Math.max(0, Math.min(first, shelfEls.length - fit));
+    first = Math.max(0, Math.min(first, most));
+    // where a finger left it stays, until the remote moves the focus or the cards change (below)
+    if (shelfFirst != null) first = Math.max(0, Math.min(most, shelfFirst));
+    shelfNow = { first: first, step: step, most: most };
     var rtl = document.documentElement.dir === "rtl";
-    track.style.transform = "translateX(" + (rtl ? (first * step) : (-first * step)) + "px)";
+    track.style.transform = "translateX(" + ((rtl ? (first * step) : (-first * step)) - shelfDrag) + "px)";
   }
 
   function shelfOn() { return !$("shelf-section").classList.contains("empty"); }
@@ -6177,6 +6210,7 @@
         pi = Math.max(0, Math.min(PEOPLE.length - 1, pi + dx));
       } else if (dy > 0) zone = NIGHT && npReach() ? "np" : cards.length ? "shelf" : "grid";
     } else if (zone === "shelf") {
+      if (dx) shelfFirst = null;   // the remote's own moving takes the row back from where a finger left it
       if (dx < 0 && s === 0 && footballEnabled && NIGHT && !LOOP) zone = "football";
       else if (dx < 0 && s === 0 && NIGHT && !LOOP && npReach() && !LOCAL_SPOTIFY) {   // the TV's Spotify row: Now playing is above, not beside
         zone = "np";
@@ -6324,7 +6358,7 @@
         else g = g % GRID_COLS;
       }
     } else if (zone === "shelf") {
-      if (dx) s = wrapIndex(shelfEls.length, dx);
+      if (dx) { shelfFirst = null; s = wrapIndex(shelfEls.length, dx); }
       else if (dy < 0 && gridEls.length) { zone = "grid"; g = 0; }   // nothing above the cards: round to the apps
     } else if (zone === "people" || zone === "quick" || zone === "np") {
       if (dy < 0 && gridEls.length) { zone = "grid"; g = 0; }      // up from the very top: round to the apps
@@ -6335,6 +6369,7 @@
   // Start on the chosen place (home.start_focus): people (default, as before), keep_watching or apps (#211).
   function startFocus() {
     s = 0; g = 0;
+    shelfFirst = null;
     if (ambientOpen && AMBIENT_MUSIC && npVisible()) {
       zone = "ambient";   // the music screen is up: the remote stays on it
     } else if (START_FOCUS === "apps") {
@@ -6625,7 +6660,8 @@
     closeGear();
     paintFocus();
     var done = false;
-    try { done = !!(TV && ((TV.launch && tvLaunch(SETTINGS_PKG)) || (TV.openSettings && TV.openSettings()))); } catch (e) {}
+    try { done = !!(TV && ((TV.launch && tvLaunch(SETTINGS_PKG)) || (TV.openSettings && TV.openSettings()) ||
+      (TV.openSettingsScreen && TV.openSettingsScreen("settings")))); } catch (e) {}
     if (done) return;
     if (OFFLINE) { status(t("tv_settings_none")); return; }
     api("POST", "/api/launch", { app: "settings" }).catch(function () { status(t("tv_settings_none")); });
@@ -9548,6 +9584,12 @@
     return null;
   }
   function pointTo(p, clicked) {
+    if (p.zone === "football") {
+      if (zone === "football") return false;
+      zone = "football";
+      paintFocus();
+      return true;
+    }
     if (p.zone === "np") {
       if (npI === p.i && zone === "np") return false;
       zone = "np";
@@ -9638,7 +9680,9 @@
       box.style.scrollBehavior = "";
     }, { passive: false });
     document.addEventListener("click", function (e) {
-      if (!HAS_POINTER) return;   // a click with no pointer moved first (a remote's OK) is not a pointer's
+      // a click with no pointer moved first (a remote's OK) is not a pointer's; a finger's tap is
+      var tap = TOUCH && Date.now() - lastFinger.at < 800;
+      if (!HAS_POINTER && !tap) return;
       if (screenOffActive) {
         e.preventDefault();
         e.stopPropagation();
@@ -9646,23 +9690,360 @@
         return;
       }
       if (kidsOn()) return;
-      var p = pointAt(e.target);
+      if (tap && zone === "settings" && SET.lift) {   // carrying a row: a tap puts it down (here, or on the row touched)
+        e.preventDefault();
+        fingerDropRow(e.target);
+        return;
+      }
+      var p = tap ? tapPoint(e.target) : pointAt(e.target);
       if (!p) {
         // a click beside an open menu closes it, as Back does
         if (["menu", "gear", "appmenu", "shelfmenu", "inputs", "pmenu"].indexOf(zone) >= 0) {
           e.preventDefault();
           document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+          return;
+        }
+        if (tap) {
+          // a tap in a text box puts the caret where it lands: that is the browser's own doing, left alone
+          if (!e.target || !/^(INPUT|TEXTAREA)$/.test(e.target.tagName)) e.preventDefault();
+          fingerMiss();
         }
         return;
       }
       e.preventDefault();
       touched = true;
+      if (tap && lift) { moveLiftTo(p.i); return; }   // carrying an app: it goes where the finger went
       pointTo(p, true);
       if (p.zone === "settings" && p.sec !== undefined) return;   // choosing a section is the whole click
       activate();
       resetIdlePhoto();
     });
   }
+
+  // ---------------- a touchscreen (a tablet, or a phone's screen) ----------------
+  // A finger does what the remote does: a tap is OK on what it touches, a drag is the arrows (the
+  // Keep watching row, the apps, a slider), and a held finger is a held OK (an app's menu, picking a
+  // row up to move it). The remote and the pointer are untouched: this only adds a finger to them.
+  // A tap is told from a remote's OK (which some TVs send as a click with no pointer before it) by
+  // the finger that lifted just before the click. Nothing here is known to work on a real tablet yet:
+  // it was tried in a desktop browser with touch emulation only.
+  var TOUCH = false;   // a finger has been on the screen since this page loaded
+  var finger = null;   // the touch being followed
+  var lastFinger = { at: 0, moved: false, held: false };   // the touch that ended last: its click follows a tap only
+  var HOME_ZONES = ["grid", "shelf", "quick", "people", "np", "football"];
+  function touchOn() {
+    if (TOUCH) return;
+    TOUCH = true;
+    document.documentElement.classList.add("has-touch");
+  }
+  // What a finger touched: like pointAt, but the place decides even when the focus is somewhere else
+  // (the remote may be on the scores or the row while the finger goes straight for an app).
+  function tapPoint(el) {
+    var p, i;
+    if (lift) return (i = inList(gridEls, el)) >= 0 ? { zone: "grid", i: i } : null;   // carrying an app: it goes where the finger lands
+    p = pointAt(el);
+    if (p || HOME_ZONES.indexOf(zone) < 0) return p;
+    if ((i = inList(gridEls, el)) >= 0) return { zone: "grid", i: i };
+    if ((i = inList(shelfEls, el)) >= 0) return { zone: "shelf", i: i };
+    if ((i = inList(quickEls, el)) >= 0) return { zone: "quick", i: i };
+    if (peopleOn() && !isHead() && (i = inList(Array.prototype.slice.call($("people").children), el)) >= 0) return { zone: "people", i: i };
+    if (peopleOn() && isHead() && inList([$("people")], el) >= 0) return { zone: "people", i: 0 };
+    if ($("football-scores") && inList([$("football-scores")], el) >= 0) return { zone: "football", i: 0 };
+    return null;
+  }
+  // A screen that only knows the remote's keys (Smart home, Reminders, the design, share and ask
+  // sheets): a tap is OK there and a swipe is an arrow, because there is nothing to point at.
+  function keysOnly() {
+    if (zone === "smart" || zone === "remind") return true;
+    try {
+      var CD = typeof CouchDesign !== "undefined" ? CouchDesign : null;
+      if (CD && ((CD.asking && CD.asking()) || (CD.nav && CD.nav.sheetOpen && CD.nav.sheetOpen()))) return true;
+      if (window.CouchDetail && window.CouchDetail.isOpen && window.CouchDetail.isOpen()) return true;
+      if (typeof CouchShare !== "undefined" && CouchShare.isOpen && CouchShare.isOpen()) return true;
+      if (window.CouchAsk && window.CouchAsk.isOpen && window.CouchAsk.isOpen()) return true;
+    } catch (e) { return false; }
+    return false;
+  }
+  function fingerKey(key, arrow) {
+    var init = { key: key, bubbles: true, cancelable: true };
+    try {
+      document.body.dispatchEvent(new KeyboardEvent("keydown", init));
+      // a swipe is not a quick press, so it never goes round at the end of a list
+      if (arrow) setTimeout(function () { try { document.body.dispatchEvent(new KeyboardEvent("keyup", init)); } catch (e) {} }, HOLD_MS + 40);
+      else document.body.dispatchEvent(new KeyboardEvent("keyup", init));
+    } catch (e) {}
+  }
+  // A tap on nothing: More apps folds away (as Back does), a picked-up app is put down, and a screen
+  // that only knows the remote's keys takes the tap as OK.
+  function fingerMiss() {
+    var home = HOME_ZONES.indexOf(zone) >= 0;
+    if (home && lift) { dropLift(); return; }
+    if (home && expanded) { goHome(); return; }
+    if (keysOnly()) fingerKey("Enter");
+  }
+  // Carrying an app: it goes to the tile touched, and is put down there.
+  function moveLiftTo(j) {
+    var o = data.order, i = o.packages.indexOf(lift.pkg);
+    if (i >= 0 && j >= 0 && j < o.line && j !== i) { o.packages.splice(i, 1); o.packages.splice(j, 0, lift.pkg); g = j; }
+    dropLift();
+  }
+  // Carrying a row in Home settings: it goes to the row touched, and is put down there.
+  function fingerDropRow(el) {
+    var rows = rowsNow(), i = indexOfKey(rows, SET.lift), r = rows[i];
+    var j = inList(kids("set-rows"), el);
+    if (r && r.move && i >= 0 && j >= 0 && j !== i && focusable(rows[j])) { r.move(j - i); SET.keyFocus = SET.lift; }
+    setActivate();   // puts it down
+  }
+  // Where the apps are slid to (y: px up from their own place), one row's height and how far up they
+  // can go: for a finger's drag. Mirrors slideDock, classicScroll and loopPanel.
+  function gridGeom() {
+    var rem = innerWidth / 120, n = gridEls.length, rows = Math.ceil(n / GRID_COLS);
+    var inGrid = zone === "grid" || zone === "gear" || zone === "appmenu";
+    if (LOOP) {
+      if (!expanded || n <= GRID_COLS) return null;
+      var stepL = 8.5 * rem;
+      return { mode: "loop", step: stepL, rows: rows, y: loopFirstRow * stepL, max: Math.max(0, rows - 3) * stepL };
+    }
+    if (NIGHT) {
+      if (expanded) {
+        var eg = expandedGeom();
+        var at = inGrid ? Math.floor(g / GRID_COLS) : eg.rows - 1;
+        var y = Math.max(0, eg.top - (eg.base + at * eg.step));
+        return { mode: "nightx", step: eg.step, rows: eg.rows, y: y, max: Math.max(0, eg.top - eg.base), top: eg.top, base: eg.base };
+      }
+      var rowsN = DOCK_BANNERS ? rows : 1;
+      if (rowsN <= 1) return null;
+      var stepN = BANNER_ROW_REM * rem, rowN = inGrid ? Math.floor(g / GRID_COLS) : 0;
+      return { mode: "night", step: stepN, rows: rowsN, y: rowN * stepN, max: (rowsN - 1) * stepN };
+    }
+    if (n <= GRID_COLS) return null;
+    var apps = $("apps-section") || $("grid").parentNode;
+    var stepC = gridEls[GRID_COLS].offsetTop - gridEls[0].offsetTop;
+    if (!(stepC > 0)) return null;
+    var fit = Math.max(1, Math.floor((innerHeight - 6 * rem - gridEls[0].offsetHeight - apps.offsetTop) / stepC) + 1);
+    return { mode: "classic", step: stepC, rows: rows, fit: fit, max: Math.max(0, rows - fit) * stepC,
+      y: inGrid ? Math.max(0, Math.floor(g / GRID_COLS) - (fit - 1)) * stepC : 0 };
+  }
+  // What a moving finger is pulling: decided once, by where it started and which way it went.
+  function fingerKind(f, mx, my) {
+    var el = document.elementFromPoint(f.sx, f.sy) || f.target, i, rows;
+    if (kidsOn() || zone === "welcome") return "keys";   // kids mode and the welcome: a swipe is the arrows, a tap is its own click
+    // a held finger drags what it picked up (a Home settings row), and nothing else
+    if (f.held && !lift && !(zone === "settings" && SET.lift)) return null;
+    if (zone === "settings") {
+      if (SET.typing) return null;
+      if (SET.lift) {   // carrying a row: up and down move it (the list itself does not scroll)
+        var kidsL = kids("set-rows");
+        if (inList(kidsL, el) < 0) return null;
+        f.rowH = kidsL.length > 1 ? kidsL[1].offsetTop - kidsL[0].offsetTop : 56;
+        return "liftrow";
+      }
+      rows = rowsNow();
+      i = inList(kids("set-rows"), el);
+      if (i < 0 || !rows[i] || !rows[i].adjust || Math.abs(mx) < Math.abs(my) * 1.5) return null;   // otherwise the list scrolls by itself
+      f.key = rows[i].key;
+      pointTo({ zone: "settings", i: i }, true);
+      return "slider";
+    }
+    if (HOME_ZONES.indexOf(zone) < 0) return keysOnly() ? "keys" : null;
+    if (lift) return inList(gridEls, el) >= 0 ? "liftapp" : null;
+    if (inList(gridEls, el) >= 0) return Math.abs(my) >= Math.abs(mx) && gridGeom() ? "grid" : null;
+    if (inList(shelfEls, el) >= 0 && Math.abs(mx) > Math.abs(my)) return shelfNow ? "shelf" : null;
+    return keysOnly() ? "keys" : null;
+  }
+  function fingerDrag(f, mx, my) {
+    var geo, y, x, steps, rows, i, rtl, base, raw;
+    if (f.kind === "grid") {
+      geo = f.geo || (f.geo = gridGeom());
+      if (!geo) return;
+      // the apps follow the finger (More apps at night hangs from the bottom edge, so there the
+      // list goes down to show a lower row, and up for a higher one)
+      raw = geo.mode === "nightx" ? geo.y + my : geo.y - my;
+      // past either end it gives a little; pulled down past the top far enough, More apps folds away
+      var over = raw < 0 ? -raw : raw > geo.max ? raw - geo.max : 0;
+      f.pull = geo.mode === "nightx" ? (raw > geo.max ? over : 0) : (raw < 0 ? over : 0);
+      y = raw < 0 ? -Math.min(70, over * 0.35) : raw > geo.max ? geo.max + Math.min(70, over * 0.35) : raw;
+      gridDrag = geo.y - y;
+      f.cy = Math.max(0, Math.min(geo.max, raw));
+      slideDock();
+    } else if (f.kind === "shelf") {
+      var sn = shelfNow;
+      if (!sn) return;
+      rtl = document.documentElement.dir === "rtl";
+      base = rtl ? sn.first * sn.step : -sn.first * sn.step;
+      x = Math.max(rtl ? 0 : -sn.most * sn.step, Math.min(rtl ? sn.most * sn.step : 0, base + mx));
+      shelfDrag = base - x;
+      scrollShelf();
+    } else if (f.kind === "liftapp") {
+      var w = gridEls[0] ? gridEls[0].offsetWidth + 17 : 90;   // a tile and the gap beside it
+      steps = Math.round(mx / (w / 2)) - f.done;
+      f.done += steps;
+      while (steps) { moveLift(steps > 0 ? 1 : -1, 0); steps += steps > 0 ? -1 : 1; }
+    } else if (f.kind === "liftrow") {
+      steps = Math.round(my / (f.rowH || 56)) - f.done;
+      f.done += steps;
+      while (steps) { setMove(0, steps > 0 ? 1 : -1); steps += steps > 0 ? -1 : 1; }
+    } else if (f.kind === "slider") {
+      steps = Math.round(mx / 48) - f.done;
+      f.done += steps;
+      rows = rowsNow();
+      i = indexOfKey(rows, f.key);
+      if (i < 0 || !rows[i].adjust) return;
+      SET.col = "rows"; SET.ri = i; SET.keyFocus = f.key; SET.confirm = null;
+      while (steps) { setMove(steps > 0 ? 1 : -1, 0); steps += steps > 0 ? -1 : 1; }
+    } else if (f.kind === "keys") {
+      var side = Math.abs(mx) > Math.abs(my);
+      steps = Math.round((side ? mx : my) / 70) - f.done;
+      f.done += steps;
+      var key = side ? (steps > 0 ? "ArrowRight" : "ArrowLeft") : (steps > 0 ? "ArrowDown" : "ArrowUp");
+      while (steps) { fingerKey(key, true); steps += steps > 0 ? -1 : 1; }
+    }
+  }
+  // The finger lifted: the list settles on a whole row or card, where the remote's focus follows.
+  function fingerDrop(f) {
+    document.documentElement.classList.remove("dragging");
+    var geo = f.geo, k, r, n = gridEls.length, col = g % GRID_COLS;
+    if (f.kind === "grid" && geo && f.cy !== undefined) {
+      if (expanded && f.pull > geo.step * 0.75) { gridDrag = 0; goHome(); return; }   // pulled down past the top: fold More apps away
+      k = Math.round((f.cy - geo.y) / geo.step);   // rows the apps moved up
+      r = geo.mode === "classic" ? (f.cy > 0 ? Math.round(f.cy / geo.step) + geo.fit - 1 : Math.min(Math.floor(g / GRID_COLS), geo.fit - 1))
+        : geo.mode === "nightx" ? Math.round((geo.top - f.cy - geo.base) / geo.step)
+        : Math.round(geo.y / geo.step) + k;
+      r = Math.max(0, Math.min(geo.rows - 1, r));
+      gridDrag = 0;
+      zone = "grid";
+      g = Math.max(0, Math.min(r * GRID_COLS + col, n - 1));
+      paintFocus();
+    } else if (f.kind === "shelf" && shelfNow) {
+      k = Math.round(shelfDrag / shelfNow.step);
+      shelfDrag = 0;
+      shelfFirst = k ? Math.max(0, Math.min(shelfNow.most, shelfNow.first + k)) : null;
+      scrollShelf();
+    } else if (f.kind === "liftapp") {
+      if (lift && f.done) dropLift();
+    } else if (f.kind === "liftrow") {
+      if (SET.lift && f.done) setActivate();   // puts the row down where it is
+    } else if (f.kind === "slider") {
+      if (zone === "settings" && !SET.typing) renderSettings();
+    }
+    gridDrag = 0;
+    shelfDrag = 0;
+  }
+  // A finger held still for HOLD_MS or longer: the app's menu (as holding OK), the Keep watching
+  // card's menu, or a row picked up to move it. The timer in fingerStart shows it while the finger is
+  // still down; if that timer was held up, the touch's own clock still catches it when the finger
+  // lifts or first stirs.
+  function fingerHold(f) {
+    var p, ok = false;
+    if (!f || f.moved || f.held || f.tried || kidsOn() || screenOffActive || idleAmbientActive) return;
+    f.tried = true;   // one look per touch: the timer, a move and the lift all come here
+    var el = document.elementFromPoint(f.sx, f.sy) || f.target;   // what is under the finger now
+    if (zone === "settings") {
+      p = pointAt(el);
+      if (!p || p.i === undefined) return;
+      pointTo(p, true);
+      ok = setHold();
+    } else {
+      p = tapPoint(el);
+      if (!p) return;
+      if (p.zone === "grid" && NIGHT && !lift) { zone = "grid"; g = p.i; paintFocus(); ok = hold(); }
+      else if (p.zone === "shelf" && !lift) { zone = "shelf"; s = p.i; paintFocus(); ok = hold(); }
+    }
+    if (ok) f.held = true;
+  }
+  // The events a finger comes in. Pointer events where there are any, because the browser keeps sending
+  // them when the element touched is redrawn under the finger (a drag that moves a tile or a settings row
+  // redraws the one it started on, and touch events then go to the old, detached element and never
+  // arrive). Touch events on older engines that have no pointer events.
+  var POINTERS = !!window.PointerEvent;
+  function isFinger(e) { return !POINTERS || e.pointerType === "touch" || e.pointerType === "pen"; }
+  function fingerStart(e) {
+    var t, f, i;
+    if (!isFinger(e)) return;
+    touchOn();
+    if (POINTERS) {
+      if (finger && !e.isPrimary) return;   // a second finger beside the first: one finger at a time
+      if (finger) { clearTimeout(finger.timer); if (finger.kind) fingerDrop(finger); }   // the first finger of a new touch: any earlier one is gone (its end never came)
+      t = e;
+    } else {
+      // a touch whose end never came (the element it started on went away) is over: start again
+      if (finger) {
+        for (i = 0; i < e.touches.length; i++) if (e.touches[i].identifier === finger.id) return;
+        finger = null;
+      }
+      if (e.touches.length !== 1) return;
+      t = e.changedTouches[0];
+    }
+    f = finger = { id: POINTERS ? e.pointerId : t.identifier, x: t.clientX, y: t.clientY, sx: t.clientX, sy: t.clientY, target: e.target, at: e.timeStamp,
+      moved: false, held: false, tried: false, kind: null, done: 0, geo: null, timer: 0 };
+    // a finger held in place: the menu shows while it is still down, as on any tablet. If the timer is held
+    // up (a busy page), the touch's own clock still catches the hold when the finger lifts or first stirs.
+    f.timer = setTimeout(function () { if (finger === f) fingerHold(f); }, HOLD_MS);
+  }
+  function fingerMove(e) {
+    var f = finger, t = null, i, mx, my;
+    if (!f || !isFinger(e)) return;
+    if (POINTERS) { if (e.pointerId !== f.id) return; t = e; }
+    else {
+      for (i = 0; i < e.changedTouches.length; i++) if (e.changedTouches[i].identifier === f.id) t = e.changedTouches[i];
+      if (!t) return;
+    }
+    mx = t.clientX - f.sx; my = t.clientY - f.sy;
+    f.x = t.clientX; f.y = t.clientY;
+    if (!f.moved) {
+      if (Math.abs(mx) < 10 && Math.abs(my) < 10) {   // still in place: held long enough yet?
+        if (e.timeStamp - f.at >= HOLD_MS) fingerHold(f);
+        return;
+      }
+      f.moved = true;
+      clearTimeout(f.timer);
+      if (screenOffActive || idleAmbientActive) return;
+      f.kind = fingerKind(f, mx, my);
+      if (f.kind) document.documentElement.classList.add("dragging");
+    }
+    if (!f.kind) return;
+    if (e.cancelable) e.preventDefault();   // the page moves this list itself
+    fingerDrag(f, mx, my);
+  }
+  function fingerEnd(e) {
+    var f = finger, t = null, i;
+    if (!f || !isFinger(e)) return;
+    if (POINTERS) { if (e.pointerId !== f.id) return; t = e; }
+    else {
+      for (i = 0; i < e.changedTouches.length; i++) if (e.changedTouches[i].identifier === f.id) t = e.changedTouches[i];
+      if (!t) return;
+    }
+    clearTimeout(f.timer);
+    if (!f.moved && !f.held && e.timeStamp - f.at >= HOLD_MS) fingerHold(f);   // held in place, then lifted
+    finger = null;
+    // with the screen off or the idle photo up, any touch wakes it, so its click is let through
+    var wake = screenOffActive || idleAmbientActive;
+    lastFinger = { at: Date.now(), moved: f.moved && !wake, held: f.held && !wake };
+    if (f.kind) fingerDrop(f);
+  }
+  // A finger that moved or was held is not a tap, but the browser still sends a click where it lifted.
+  // Stopped here, before anything else sees it, so no screen (kids mode, the welcome, a sheet) mistakes
+  // a drag for a tap.
+  window.addEventListener("click", function (e) {
+    if (TOUCH && Date.now() - lastFinger.at < 800 && (lastFinger.moved || lastFinger.held)) {
+      e.preventDefault();
+      e.stopPropagation();
+    }
+  }, true);
+  // window, capture: the idle-photo gate stops a waking touch at the document, and this must still see it
+  if (POINTERS) {
+    window.addEventListener("pointerdown", fingerStart, { capture: true, passive: true });
+    window.addEventListener("pointermove", fingerMove, { capture: true, passive: false });
+    window.addEventListener("pointerup", fingerEnd, { capture: true, passive: true });
+    window.addEventListener("pointercancel", fingerEnd, { capture: true, passive: true });
+  } else {
+    window.addEventListener("touchstart", fingerStart, { capture: true, passive: true });
+    window.addEventListener("touchmove", fingerMove, { capture: true, passive: false });
+    window.addEventListener("touchend", fingerEnd, { capture: true, passive: true });
+    window.addEventListener("touchcancel", fingerEnd, { capture: true, passive: true });
+  }
+  // a held finger on a picture must not bring up the browser's own menu (save, view)
+  document.addEventListener("contextmenu", function (e) { if (TOUCH) e.preventDefault(); });
 
   document.addEventListener("keydown", function (e) {
     lastKeyAt = Date.now();
