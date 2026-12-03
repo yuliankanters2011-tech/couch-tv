@@ -1,0 +1,90 @@
+# Builds the TV apps from this repository and publishes couch-tv-home.apk as a GitHub release, so the
+# APK can be downloaded from the Releases page (the Build workflow only keeps its APKs as an
+# artifact, which expires). Started by hand: Actions > Release APK > Run workflow.
+name: Release APK
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag for the release (for example v0.13.24-tablet.1)"
+        required: true
+        default: "v0.13.24-tablet.1"
+      prerelease:
+        description: "Mark it as a pre-release"
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Android platform 34
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-34" "build-tools;34.0.0" > /dev/null
+
+      - name: Maven Central mirror for this runner
+        # as in build.yml: repo.maven.apache.org answers 429 (too many requests) to GitHub's runners
+        run: |
+          mkdir -p "$HOME/.gradle/init.d"
+          printf '%s\n' \
+            'settingsEvaluated { s ->' \
+            '  def repos = s.dependencyResolutionManagement.repositories' \
+            '  def m = repos.maven { url = "https://maven-central.storage-download.googleapis.com/maven2/" }' \
+            '  repos.remove(m); repos.add(0, m)' \
+            '}' | tee "$HOME/.gradle/init.d/central-mirror.gradle"
+
+      - name: Gradle cache
+        # what the Build workflow downloaded, so this build does not fetch it again
+        uses: actions/cache@v4
+        with:
+          path: ~/.gradle/caches
+          key: gradle-${{ runner.os }}-${{ hashFiles('on-tv/android/**/*.kts', 'on-tv/android/gradle/**', 'tv-home/android/**/*.kts') }}
+          restore-keys: gradle-${{ runner.os }}-
+
+      - name: Build the TV apps
+        run: sh scripts/build-apk.sh
+
+      - name: Check the APK
+        run: |
+          test -s dist/couch-tv-home.apk
+          "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --print-certs dist/couch-tv-home.apk | grep -i "SHA-256"
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+          PRERELEASE: ${{ inputs.prerelease }}
+        run: |
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            echo "The release $TAG already exists." >&2
+            exit 1
+          fi
+          notes="$(cat <<'NOTES'
+          Test build of couch-tv-home.apk with touch control for a tablet.
+
+          - It is a test build, signed with this runner's throwaway key. It cannot be installed over an app from the official Releases page, or over an earlier test build: uninstall that one first.
+          - It has not been tried on a real tablet yet. The touch control has only run in a desktop browser with touch emulation.
+          NOTES
+          )"
+          args=(--title "$TAG" --target "$GITHUB_SHA" --notes "$notes")
+          if [ "$PRERELEASE" = "true" ]; then args+=(--prerelease); fi
+          gh release create "$TAG" dist/couch-tv-home.apk "${args[@]}"

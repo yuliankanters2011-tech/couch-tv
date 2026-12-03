@@ -6,6 +6,7 @@ On this page:
 
 - [Scenes and looks](#scenes-and-looks)
 - [Finding every app](#finding-every-app)
+- [A touchscreen (a tablet)](#a-touchscreen-a-tablet)
 - [Kids mode](#kids-mode)
 - [Home settings](#home-settings)
 - [Glass and video](#glass-and-video)
@@ -106,6 +107,31 @@ the home comes back.
 Since 0.13. Only part of your apps fit in the dock on some TVs. Press **Down** on
 the dock's bottom row to open the full apps view (the same one **More apps** opens), with the
 outline on the app you were on. Back returns to the dock on that app.
+
+## A touchscreen (a tablet)
+
+Not in the official releases: this fork adds a finger to the remote. It has been tried in a desktop
+browser with touch emulation only, not yet on a real tablet.
+
+A finger does what the remote does:
+
+- **Tap**: OK on what is under the finger, wherever the remote's focus is. A tap beside an open menu, or
+  beside the full apps list, closes it, as Back does. On a screen that only knows the remote's keys
+  (Smart home, Reminders, the design, share and ask sheets) a tap is OK and a swipe is the arrow keys.
+- **Drag**: the apps and the Keep watching row follow the finger and settle on a whole row or card when
+  it lifts. Pull the full apps list down past its top and let go to fold it away. In Home settings the
+  lists scroll by themselves; dragging sideways on a slider row changes it.
+- **Hold** (half a second): an app's menu, a Keep watching card's menu, or picks a Home settings row up.
+  The menu shows while the finger is still down. With an app picked up (hold, then Move) a tap on
+  another tile puts it down there; a row picked up in Home settings can be dragged straight away.
+
+The remote and a mouse are unchanged. A tap is told from a remote's OK (which some TVs send as a click
+with no pointer before it) by the finger that lifted just before the click, and the click that follows
+a drag or a hold is ignored.
+
+On a tablet or phone (anything that is not an Android TV) the home lists every app with a launcher
+entry, not only TV apps; it follows the tablet's sensor between the two landscape sides; and the back
+gesture does what Back does instead of leaving the home.
 
 ## Kids mode
 
