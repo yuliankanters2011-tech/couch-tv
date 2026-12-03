@@ -99,6 +99,7 @@ jobs:
         run: |
           python tests/test_release_apks.py
           python tests/test_release_script.py
+          python tests/test_next_release_version.py
           sh scripts/release-checksums.sh --matter
 
       - uses: actions/upload-artifact@v4

@@ -15,6 +15,13 @@ android {
         targetSdk = 34
         versionCode = 40
         versionName = "0.13.24"
+        // A fork's own releases (scripts/build-apk.sh passes VERSION_CODE and VERSION_NAME through):
+        // -PversionCode=41 -PversionName=0.13.24.1. Android installs an update only when its
+        // versionCode is higher, and the launcher offers a release only when its tag is newer than
+        // this name (Updater.kt), so both go up with every release. Numbers and dots only: a name
+        // with a dash in it marks a test build, which the app on a TV never takes.
+        (project.findProperty("versionCode") as String?)?.toIntOrNull()?.takeIf { it > 0 }?.let { versionCode = it }
+        (project.findProperty("versionName") as String?)?.trim()?.takeIf { Regex("[0-9]+(\\.[0-9]+)+").matches(it) }?.let { versionName = it }
         // Where the bridge might be: ./gradlew assembleRelease -PbridgeUrls=http://my-computer.local:5400
         // (comma separated, more than one is fine). The last one that answered is remembered on the TV.
         // Without it, apply.sh tells the app the address when it installs (the "bridge" extra), and

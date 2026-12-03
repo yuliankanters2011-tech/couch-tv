@@ -10,12 +10,16 @@
 #
 # Usage, from the repo root:
 #   [JAVA_HOME=/path/to/jdk-21] [ANDROID_HOME=/path/to/android-sdk] [CONFIG=config.json]
-#   [BRIDGE_URLS=http://my-computer.local:5400] [UPDATE_REPO=owner/name] sh scripts/build-apk.sh
+#   [BRIDGE_URLS=http://my-computer.local:5400] [UPDATE_REPO=owner/name]
+#   [VERSION_CODE=41] [VERSION_NAME=0.13.24.1] [HOME_ONLY=1] sh scripts/build-apk.sh
 # CONFIG is the settings file built into the home's own copy (default: config.example.json, so a
 # build is the same on every computer). apply.sh hands the TV your config.json at install time
 # anyway, so the default is fine for everyone.
 # UPDATE_REPO is whose GitHub releases Home settings, Updates offers (default Seagey/couch-tv):
 # a fork with releases of its own sets it, and UPDATE_REPO= (empty) switches updates off.
+# VERSION_CODE and VERSION_NAME are this build's own version (build.gradle.kts). A fork's releases
+# go up with every one, so the app already on a TV can update to the next.
+# HOME_ONLY=1 builds couch-tv-home.apk alone and skips the other apps.
 set -e
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 CONFIG=${CONFIG:-$ROOT/config.example.json}
@@ -40,6 +44,8 @@ mkdir -p "$ROOT/dist"
 EXTRA=""
 [ -n "${BRIDGE_URLS:-}" ] && EXTRA="-PbridgeUrls=$BRIDGE_URLS"
 [ -n "${UPDATE_REPO+set}" ] && EXTRA="$EXTRA -PupdateRepo=$UPDATE_REPO"
+[ -n "${VERSION_CODE:-}" ] && EXTRA="$EXTRA -PversionCode=$VERSION_CODE"
+[ -n "${VERSION_NAME:-}" ] && EXTRA="$EXTRA -PversionName=$VERSION_NAME"
 
 echo "Building the TV home (settings built in: $CONFIG)"
 "$GW" -p "$ROOT/tv-home/android" --no-daemon -q clean assembleRelease "-PconfigJson=$CONFIG" $EXTRA
@@ -47,7 +53,7 @@ cp "$ROOT/tv-home/android/app/build/outputs/apk/release/app-release.apk" "$ROOT/
 OUT="$ROOT/dist/couch-tv-home.apk"
 
 STATUS=0
-if [ -f "$ROOT/on-tv/android/settings.gradle.kts" ] || [ -f "$ROOT/on-tv/android/settings.gradle" ]; then
+if [ -z "${HOME_ONLY:-}" ] && { [ -f "$ROOT/on-tv/android/settings.gradle.kts" ] || [ -f "$ROOT/on-tv/android/settings.gradle" ]; }; then
   # The on-TV app carries the phone remote inside it, so remote/dist has to exist first. A fresh
   # clone has no remote/dist (it is a build output), so build it here. Needs Node 20 or newer.
   if [ ! -f "$ROOT/remote/dist/index.html" ]; then
@@ -73,7 +79,7 @@ $ROOT/dist/couch-tv-ontv-watch.apk"
   fi
 fi
 
-if [ -f "$ROOT/sync/android/settings.gradle.kts" ]; then
+if [ -z "${HOME_ONLY:-}" ] && [ -f "$ROOT/sync/android/settings.gradle.kts" ]; then
   echo "Building the sync helper (two TVs in sync)"
   "$GW" -p "$ROOT/sync/android" --no-daemon -q clean assembleRelease
   cp "$ROOT/sync/android/app/build/outputs/apk/release/app-release.apk" "$ROOT/dist/couch-tv-sync.apk"
