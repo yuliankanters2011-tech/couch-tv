@@ -10,6 +10,8 @@ adbkey
 adbkey.pub
 pair-code*.txt
 token*.txt
+# the signing key of this fork's own releases (.github/workflows/release.yml), and its base64 text
+.signing/
 
 # Everything the bridge learns about the people using it
 bridge/data/

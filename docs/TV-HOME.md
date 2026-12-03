@@ -133,6 +133,19 @@ On a tablet or phone (anything that is not an Android TV) the home lists every a
 entry, not only TV apps; it follows the tablet's sensor between the two landscape sides; and the back
 gesture does what Back does instead of leaving the home.
 
+### Updating a tablet build from the app
+
+A build from this fork looks for its updates in this fork's own releases, not in the official ones
+(`.github/workflows/release.yml` builds with `UPDATE_REPO`), so an update never takes the touch
+control away. The first build with this fork's key has to be installed by hand. After that Home
+settings, Updates offers every new release: **Check for updates now** looks straight away, and with
+**Tell me about new versions** on the home looks once a week. Nothing is installed until someone
+chooses **Update to ...**, Android asks first, and the settings stay.
+
+Every push to `main` that changes the app publishes the next release (Actions, **Release APK**). The
+releases are signed with the key in the repository secret `DEBUG_KEYSTORE`, which is what lets
+Android install one over the last; a release signed with another key would be refused.
+
 ## Kids mode
 
 New, since 0.13, and optional: it is off unless you set it up, and a household

@@ -1,28 +1,51 @@
-# Builds the TV apps from this repository and publishes couch-tv-home.apk as a GitHub release, so the
-# APK can be downloaded from the Releases page (the Build workflow only keeps its APKs as an
-# artifact, which expires). Started by hand: Actions > Release APK > Run workflow.
+# Builds couch-tv-home.apk from this repository and publishes it as a GitHub release, so a tablet
+# running this fork's app can update itself from Home settings, Updates (Updater.kt). The Build
+# workflow only keeps its APKs as an artifact, which expires.
+#
+# It runs when the app's own files change on main, and by hand (Actions > Release APK > Run workflow).
+# Every run publishes the next version (scripts/next-release-version.py): a tag with no dash in it,
+# a higher versionCode, and the update address of this repository (UPDATE_REPO), so the app keeps
+# this fork's touch control with every update.
+#
+# The signing key is the repository secret DEBUG_KEYSTORE: the base64 text of a keystore with the
+# alias androiddebugkey and the password android (build.gradle.kts reads COUCHTV_KEYSTORE). Without
+# it every build would carry another key, and Android and the app refuse an update signed with
+# another key, so the run stops instead. A new key is a new app: install that one by hand.
 name: Release APK
 
 on:
+  push:
+    branches: [main]
+    paths:
+      - "tv-home/**"
+      - "on-tv/android/matter/**"
+      - "config.example.json"
+      - "scripts/build-apk.sh"
   workflow_dispatch:
     inputs:
-      tag:
-        description: "Tag for the release (for example v0.13.24-tablet.1)"
-        required: true
-        default: "v0.13.24-tablet.1"
-      prerelease:
-        description: "Mark it as a pre-release"
-        type: boolean
+      version:
+        description: "Version to publish, for example 0.13.24.2. Empty: the next one."
         required: false
-        default: false
+        default: ""
 
 permissions:
   contents: write
+
+concurrency:
+  group: release-apk
+  cancel-in-progress: false
 
 jobs:
   release:
     runs-on: ubuntu-24.04
     steps:
+      - name: Only from main
+        run: |
+          if [ "$GITHUB_REF" != "refs/heads/main" ]; then
+            echo "::error::Releases are published from main only: this run is on ${GITHUB_REF#refs/heads/}. Merge the change into main first."
+            exit 1
+          fi
+
       - uses: actions/checkout@v4
 
       - uses: actions/setup-java@v4
@@ -30,16 +53,55 @@ jobs:
           distribution: temurin
           java-version: "21"
 
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "20"
-
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
 
       - name: Android platform 34
         run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-34" "build-tools;34.0.0" > /dev/null
+
+      - name: Fixed signing key
+        env:
+          DEBUG_KEYSTORE: ${{ secrets.DEBUG_KEYSTORE }}
+        run: |
+          if [ -z "$DEBUG_KEYSTORE" ]; then
+            echo "::error::The repository secret DEBUG_KEYSTORE is not set. Add it under Settings > Secrets and variables > Actions: the base64 text of a keystore with the alias androiddebugkey and the password android. Without it every build carries another key and the app on a tablet cannot update itself."
+            exit 1
+          fi
+          printf '%s' "$DEBUG_KEYSTORE" | base64 -d > "$RUNNER_TEMP/ci.keystore"
+          keytool -list -v -keystore "$RUNNER_TEMP/ci.keystore" -storepass android -alias androiddebugkey \
+            | sed -n 's/^[[:space:]]*SHA256: //p' | head -1 | tr -d ':' | tr 'A-Z' 'a-z' > "$RUNNER_TEMP/key.sha256"
+          [ -s "$RUNNER_TEMP/key.sha256" ] || { echo "::error::DEBUG_KEYSTORE is not a keystore with the alias androiddebugkey and the password android."; exit 1; }
+          echo "COUCHTV_KEYSTORE=$RUNNER_TEMP/ci.keystore" >> "$GITHUB_ENV"
+          echo "Signing key SHA-256: $(cat "$RUNNER_TEMP/key.sha256")"
+
+      - name: Work out the version
+        id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WANTED: ${{ inputs.version }}
+        run: |
+          # every release that is out, and the newest one that carries the app
+          gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --paginate \
+            --jq '.[] | select(.draft == false) | .tag_name' > "$RUNNER_TEMP/tags.txt" || exit 1
+          gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --paginate \
+            --jq '.[] | select(.draft == false) | select(.assets | map(.name) | index("couch-tv-home.apk")) | .tag_name' > "$RUNNER_TEMP/with-app.txt" || exit 1
+          prev=$(head -1 "$RUNNER_TEMP/with-app.txt")
+          prev_signer=""
+          args=(--tags "$RUNNER_TEMP/tags.txt")
+          if [ -n "$prev" ]; then
+            mkdir -p "$RUNNER_TEMP/prev"
+            gh release download "$prev" --pattern couch-tv-home.apk --dir "$RUNNER_TEMP/prev" || exit 1
+            prev_code=$("$ANDROID_HOME/build-tools/34.0.0/aapt2" dump badging "$RUNNER_TEMP/prev/couch-tv-home.apk" | sed -n "s/^package:.*versionCode='\([0-9]*\)'.*/\1/p" | head -1)
+            [ -n "$prev_code" ] || { echo "::error::could not read the versionCode of $prev"; exit 1; }
+            prev_signer=$("$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --print-certs "$RUNNER_TEMP/prev/couch-tv-home.apk" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | head -1)
+            args+=(--previous-tag "$prev" --previous-code "$prev_code")
+          fi
+          if [ -n "$WANTED" ]; then args+=(--wanted "$WANTED"); fi
+          out=$(python3 scripts/next-release-version.py "${args[@]}") || exit 1
+          echo "$out" | tee -a "$GITHUB_OUTPUT"
+          echo "prev_tag=$prev" >> "$GITHUB_OUTPUT"
+          echo "prev_signer=$prev_signer" >> "$GITHUB_OUTPUT"
 
       - name: Maven Central mirror for this runner
         # as in build.yml: repo.maven.apache.org answers 429 (too many requests) to GitHub's runners
@@ -60,31 +122,59 @@ jobs:
           key: gradle-${{ runner.os }}-${{ hashFiles('on-tv/android/**/*.kts', 'on-tv/android/gradle/**', 'tv-home/android/**/*.kts') }}
           restore-keys: gradle-${{ runner.os }}-
 
-      - name: Build the TV apps
-        run: sh scripts/build-apk.sh
+      - name: Build the TV home
+        env:
+          UPDATE_REPO: ${{ github.repository }}
+          VERSION_CODE: ${{ steps.version.outputs.code }}
+          VERSION_NAME: ${{ steps.version.outputs.version }}
+        run: HOME_ONLY=1 sh scripts/build-apk.sh
 
       - name: Check the APK
+        env:
+          VERSION_CODE: ${{ steps.version.outputs.code }}
+          VERSION_NAME: ${{ steps.version.outputs.version }}
         run: |
-          test -s dist/couch-tv-home.apk
-          "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --print-certs dist/couch-tv-home.apk | grep -i "SHA-256"
+          apk=dist/couch-tv-home.apk
+          [ -s "$apk" ] || { echo "::error::no APK was built"; exit 1; }
+          badging=$("$ANDROID_HOME/build-tools/34.0.0/aapt2" dump badging "$apk" | head -1)
+          echo "$badging"
+          case "$badging" in
+            "package: name='app.couchtv.launcher' versionCode='$VERSION_CODE' versionName='$VERSION_NAME'"*) ;;
+            *) echo "::error::the APK is not app.couchtv.launcher $VERSION_NAME ($VERSION_CODE)"; exit 1 ;;
+          esac
+          signer=$("$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --print-certs "$apk" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | head -1)
+          [ "$signer" = "$(cat "$RUNNER_TEMP/key.sha256")" ] || { echo "::error::the APK is signed with $signer, not with the key in DEBUG_KEYSTORE"; exit 1; }
+          # the app must look for its updates in this repository: the address is built in (UPDATE_REPO)
+          unzip -p "$apk" 'classes*.dex' | strings -a | grep -qF "$GITHUB_REPOSITORY" \
+            || { echo "::error::the app does not look for updates in $GITHUB_REPOSITORY"; exit 1; }
+          echo "Signed with $signer; looks for updates in $GITHUB_REPOSITORY."
 
       - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ inputs.tag }}
-          PRERELEASE: ${{ inputs.prerelease }}
+          VERSION: ${{ steps.version.outputs.version }}
+          VERSION_CODE: ${{ steps.version.outputs.code }}
+          PREV_TAG: ${{ steps.version.outputs.prev_tag }}
+          PREV_SIGNER: ${{ steps.version.outputs.prev_signer }}
         run: |
-          if gh release view "$TAG" > /dev/null 2>&1; then
-            echo "The release $TAG already exists." >&2
+          tag="v$VERSION"
+          if gh release view "$tag" > /dev/null 2>&1; then
+            echo "::error::The release $tag already exists."
             exit 1
           fi
-          notes="$(cat <<'NOTES'
-          Test build of couch-tv-home.apk with touch control for a tablet.
-
-          - It is a test build, signed with this runner's throwaway key. It cannot be installed over an app from the official Releases page, or over an earlier test build: uninstall that one first.
-          - It has not been tried on a real tablet yet. The touch control has only run in a desktop browser with touch emulation.
-          NOTES
-          )"
-          args=(--title "$TAG" --target "$GITHUB_SHA" --notes "$notes")
-          if [ "$PRERELEASE" = "true" ]; then args+=(--prerelease); fi
-          gh release create "$TAG" dist/couch-tv-home.apk "${args[@]}"
+          notes=$(printf '%s\n' \
+            "couch-tv-home.apk with touch control for a tablet, built from this repository." \
+            "" \
+            "- It is signed with this fork's own key, so the app on a tablet can update itself from Home settings, Updates. It does not install over the official Couch TV from Seagey/couch-tv." \
+            "- It has not been tried on a real tablet yet: the touch control has only run in a desktop browser with touch emulation.")
+          if [ -n "$PREV_TAG" ] && [ "$PREV_SIGNER" != "$(cat "$RUNNER_TEMP/key.sha256")" ]; then
+            notes="$notes"$'\n'"- This is the first release with this key. Install this one by hand (uninstall the previous test build first); the releases after it can be installed from the app."
+          fi
+          gh release create "$tag" dist/couch-tv-home.apk --title "$tag" --target "$GITHUB_SHA" --notes "$notes" --generate-notes
+          {
+            echo "### Released $tag"
+            echo
+            echo "- versionCode: $VERSION_CODE"
+            echo "- signed with: \`$(cat "$RUNNER_TEMP/key.sha256")\`"
+            echo "- $(gh release view "$tag" --json url --jq .url)"
+          } >> "$GITHUB_STEP_SUMMARY"
