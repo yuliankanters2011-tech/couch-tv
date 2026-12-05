@@ -5,6 +5,7 @@ files and a release tag) and this fork (a clone with this fork's own lines in it
 
 Run: python3 tests/test_sync_upstream.py"""
 import importlib.util
+import os
 import shutil
 import subprocess
 import sys
@@ -302,6 +303,58 @@ class ResolveGradle(unittest.TestCase):
                          {"Code": "versionCode = 49", "Name": 'versionName = "0.13.33"'})   # the last one wins
         self.assertEqual(su.version_lines(self.SETTLED),
                          {"Code": "versionCode = 49", "Name": 'versionName = "0.13.33"'})
+
+
+class NewestRelease(unittest.TestCase):
+    """How the newest release of the original project is found."""
+
+    LS_REMOTE = (
+        "aaa\trefs/tags/v0.13.9\n"
+        "bbb\trefs/tags/v0.13.33\n"
+        "ccc\trefs/tags/v0.13.22-beta.1\n"
+        "ddd\trefs/tags/v0.13.33^{}\n"
+        "eee\trefs/tags/setup-app-1\n"
+    )
+
+    def test_the_highest_release_tag_wins(self):
+        real = su.git
+        su.git = lambda *args, **kw: subprocess.CompletedProcess(args, 0, self.LS_REMOTE, "")
+        self.addCleanup(setattr, su, "git", real)
+        self.assertEqual(su.newest_tag("https://example.test/x.git"), "v0.13.33")
+
+    def test_no_release_tag_is_an_error(self):
+        real = su.git
+        su.git = lambda *args, **kw: subprocess.CompletedProcess(args, 0, "aaa\trefs/tags/v1-beta.1\n", "")
+        self.addCleanup(setattr, su, "git", real)
+        with self.assertRaises(RuntimeError):
+            su.newest_tag("https://example.test/x.git")
+
+    def test_githubs_answer_comes_first(self):
+        calls = []
+
+        def api(upstream, token=None):
+            calls.append(token)
+            if token:
+                raise RuntimeError("403")
+            return "v0.13.32"
+        real_api, real_tags = su.release_from_api, su.newest_tag
+        su.release_from_api, su.newest_tag = api, lambda url: self.fail("git should not be asked")
+        self.addCleanup(setattr, su, "release_from_api", real_api)
+        self.addCleanup(setattr, su, "newest_tag", real_tags)
+        os.environ["GH_TOKEN"] = "ghs_test"
+        self.addCleanup(os.environ.pop, "GH_TOKEN", None)
+        self.assertEqual(su.latest_release("Seagey/couch-tv", "https://example.test/x.git"), "v0.13.32")
+        self.assertEqual(calls, ["ghs_test", None])      # with the token, then without it
+
+    def test_git_is_asked_when_github_cannot_be(self):
+        real_api, real_tags = su.release_from_api, su.newest_tag
+        su.release_from_api = lambda upstream, token=None: (_ for _ in ()).throw(RuntimeError("rate limited"))
+        su.newest_tag = lambda url: "v0.13.33"
+        self.addCleanup(setattr, su, "release_from_api", real_api)
+        self.addCleanup(setattr, su, "newest_tag", real_tags)
+        os.environ.pop("GH_TOKEN", None)
+        os.environ.pop("GITHUB_TOKEN", None)
+        self.assertEqual(su.latest_release("Seagey/couch-tv", "https://example.test/x.git"), "v0.13.33")
 
 
 class KeepList(unittest.TestCase):
