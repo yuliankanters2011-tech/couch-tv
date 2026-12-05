@@ -1,0 +1,314 @@
+"""scripts/sync-upstream.py: the merge with the original project, and what it refuses to do.
+
+Every test makes two real git repositories in a temporary directory: the original project (a few
+files and a release tag) and this fork (a clone with this fork's own lines in it).
+
+Run: python3 tests/test_sync_upstream.py"""
+import importlib.util
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).parents[1]
+spec = importlib.util.spec_from_file_location("sync_upstream", ROOT / "scripts/sync-upstream.py")
+su = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(su)
+
+GRADLE = "tv-home/android/app/build.gradle.kts"
+APP_JS = "tv-home/web/app.js"
+FORK_ONLY = ("scripts/next-release-version.py", "scripts/sync-upstream.py",
+             ".github/workflows/release.yml", ".github/workflows/upstream-sync.yml")
+
+# what the original project has in build.gradle.kts, and the two lines this fork added beside the version
+BASE_GRADLE_LINES = r"""
+        // Where the bridge might be.
+        val updateRepo = (project.findProperty("updateRepo") as String? ?: "Seagey/couch-tv").trim()
+""".strip("\n")
+FORK_GRADLE_LINES = r"""
+        // A fork's own releases (scripts/build-apk.sh passes VERSION_CODE and VERSION_NAME through):
+        (project.findProperty("versionCode") as String?)?.toIntOrNull()?.takeIf { it > 0 }?.let { versionCode = it }
+        (project.findProperty("versionName") as String?)?.trim()?.takeIf { Regex("[0-9]+(\\.[0-9]+)+").matches(it) }?.let { versionName = it }
+""".strip("\n")
+
+BASE_APP_JS = """\
+// the home
+function touchOn() {
+  document.documentElement.classList.add("has-touch");
+}
+function fingerKey(key, arrow) { return key; }
+window.addEventListener("touchstart", fingerStart, { capture: true, passive: true });
+window.addEventListener("touchmove", fingerMove, { capture: true, passive: false });
+window.addEventListener("touchend", fingerEnd, { capture: true, passive: true });
+var row = "base row";
+"""
+
+
+def gradle(code, name, fork=False, extra=""):
+    lines = ["android {", "    defaultConfig {", f"        versionCode = {code}", f'        versionName = "{name}"']
+    if extra:
+        lines.append(extra)
+    if fork:
+        lines.append(FORK_GRADLE_LINES)
+    lines += [BASE_GRADLE_LINES, "    }", "}"]
+    return "\n".join(lines) + "\n"
+
+
+def fields(r):
+    out = {}
+    for line in r.stdout.splitlines():
+        if "=" in line:
+            k, _, v = line.partition("=")
+            out[k] = v
+    return out
+
+
+class Sync(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.up = Path(self.tmp.name) / "original"
+        self.fork = Path(self.tmp.name) / "fork"
+        self.up.mkdir()
+        self.g(self.up, "init", "-q", "-b", "main")
+        self.identify(self.up, "Original", "original@example.com")
+        (self.up / GRADLE).parent.mkdir(parents=True)
+        (self.up / GRADLE).write_text(gradle(40, "0.13.24"))
+        (self.up / APP_JS).parent.mkdir(parents=True)
+        (self.up / APP_JS).write_text(BASE_APP_JS)
+        (self.up / "tv-home/web/app.css").write_text("html.has-touch .apps { touch-action: none; }\n")
+        (self.up / "tv-home/android/app/src/main/java/app/couchtv/launcher/MainActivity.kt").parent.mkdir(parents=True)
+        (self.up / "tv-home/android/app/src/main/java/app/couchtv/launcher/MainActivity.kt").write_text(
+            "            val touchApps = if (notTv) packageManager.queryIntentActivities(q, 0) else emptyList()\n")
+        (self.up / "scripts").mkdir()
+        (self.up / "scripts/build-apk.sh").write_text("#!/bin/sh\n# VERSION_CODE VERSION_NAME HOME_ONLY\n")
+        (self.up / "README.md").write_text("the original project\n")
+        self.g(self.up, "add", "-A")
+        self.g(self.up, "commit", "-q", "-m", "0.13.24")
+        self.g(self.up, "tag", "v0.13.24")
+        self.g(Path(self.tmp.name), "clone", "-q", str(self.up), str(self.fork))
+        self.identify(self.fork, "Fork", "fork@example.com")
+
+        # what this fork added
+        (self.fork / GRADLE).write_text(gradle(40, "0.13.24", fork=True))
+        (self.fork / APP_JS).write_text(BASE_APP_JS.replace('var row = "base row";', 'var row = "fork row";'))
+        for rel in FORK_ONLY:
+            dst = self.fork / rel
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy(ROOT / rel, dst)
+        self.g(self.fork, "add", "-A")
+        self.g(self.fork, "commit", "-q", "-m", "this fork's own lines")
+        self.head = self.rev(self.fork, "HEAD")
+
+    def g(self, cwd, *args):
+        return subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True, text=True)
+
+    def identify(self, repo, name, mail):
+        self.g(repo, "config", "user.name", name)
+        self.g(repo, "config", "user.email", mail)
+        self.g(repo, "config", "commit.gpgsign", "false")
+
+    def rev(self, repo, ref):
+        return self.g(repo, "rev-parse", ref).stdout.strip()
+
+    def original_release(self, version, code, tag="v0.13.33", edit=None):
+        """The original project publishes a release: its version goes up, and edit() may change more."""
+        (self.up / GRADLE).write_text(gradle(code, version))
+        if edit:
+            edit(self.up)
+        self.g(self.up, "add", "-A")
+        self.g(self.up, "commit", "-q", "-m", version)
+        if tag:
+            self.g(self.up, "tag", tag)
+        return self.rev(self.up, "HEAD")
+
+    def sync(self, *args):
+        return subprocess.run([sys.executable, str(ROOT / "scripts/sync-upstream.py"), "--url", str(self.up), *args],
+                              cwd=self.fork, capture_output=True, text=True)
+
+    def assert_untouched(self):
+        self.assertEqual(self.rev(self.fork, "HEAD"), self.head)
+        self.assertEqual(self.g(self.fork, "status", "--porcelain").stdout, "")
+
+    def test_the_version_conflict_is_settled(self):
+        up = self.original_release("0.13.33", 49)
+        r = self.sync("--ref", "v0.13.33")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        f = fields(r)
+        self.assertEqual((f["status"], f["ref"], f["version"], f["upstream"]), ("merged", "v0.13.33", "0.13.33", "Seagey/couch-tv"))
+        self.assertEqual(f["commit"], self.rev(self.fork, "HEAD"))
+        self.assertEqual(self.rev(self.fork, "HEAD^1"), self.head)
+        self.assertEqual(self.rev(self.fork, "HEAD^2"), up)
+        text = (self.fork / GRADLE).read_text()
+        self.assertIn('        versionCode = 49\n        versionName = "0.13.33"\n', text)
+        self.assertNotIn("versionCode = 40", text)
+        self.assertNotIn('"0.13.24"', text)
+        self.assertIn('project.findProperty("versionCode")', text)      # this fork's own lines stay
+        self.assertIn('project.findProperty("updateRepo")', text)
+        self.assertNotIn("<<<<<<<", text)
+        self.assertEqual(self.g(self.fork, "status", "--porcelain").stdout, "")
+        self.assertIn("Merge Seagey/couch-tv v0.13.33 into", self.g(self.fork, "log", "-1", "--pretty=%s").stdout)
+
+    def test_a_merge_without_a_conflict(self):
+        up = self.original_release("0.13.33", 49, edit=lambda d: (d / "README.md").write_text("the original project\nmore\n"))
+        r = self.sync("--ref", "v0.13.33")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(fields(r)["status"], "merged")
+        self.assertEqual(self.rev(self.fork, "HEAD^2"), up)
+        self.assertIn("more", (self.fork / "README.md").read_text())
+        self.assertIn('var row = "fork row";', (self.fork / APP_JS).read_text())
+
+    def test_a_branch_can_be_merged(self):
+        up = self.original_release("0.13.34", 50, tag=None)
+        r = self.sync("--ref", "main")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual((fields(r)["status"], fields(r)["ref"]), ("merged", "main"))
+        self.assertEqual(self.rev(self.fork, "HEAD^2"), up)
+
+    def test_nothing_to_do_when_the_release_is_already_here(self):
+        self.original_release("0.13.33", 49)
+        self.assertEqual(self.sync("--ref", "v0.13.33").returncode, 0)
+        head = self.rev(self.fork, "HEAD")
+        r = self.sync("--ref", "v0.13.33")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(fields(r)["status"], "up-to-date")
+        self.assertEqual(self.rev(self.fork, "HEAD"), head)
+        # and the tag the fork already has is fetched again without trouble
+        self.assertEqual(self.sync("--ref", "v0.13.24").returncode, 0)
+
+    def test_another_conflict_is_left_for_a_person(self):
+        def edit(d):
+            p = d / APP_JS
+            p.write_text(p.read_text().replace('var row = "base row";', 'var row = "new row";'))
+        self.original_release("0.13.33", 49, edit=edit)
+        r = self.sync("--ref", "v0.13.33")
+        self.assertEqual(r.returncode, 3, r.stderr)
+        f = fields(r)
+        self.assertEqual((f["status"], f["conflict"]), ("conflict", APP_JS))
+        self.assert_untouched()      # the version conflict it did settle is undone too
+        self.assertIn(APP_JS, r.stderr)
+
+    def test_a_version_block_with_more_in_it_is_left_for_a_person(self):
+        self.original_release("0.13.33", 49, edit=lambda d: (d / GRADLE).write_text(
+            gradle(49, "0.13.33", extra='        versionNameSuffix = "-rc"')))
+        r = self.sync("--ref", "v0.13.33")
+        self.assertEqual(r.returncode, 3, r.stderr)
+        self.assertEqual(fields(r)["conflict"], GRADLE)
+        self.assert_untouched()
+
+    def test_a_merge_that_takes_the_touch_control_away_is_undone(self):
+        def edit(d):
+            p = d / APP_JS
+            p.write_text(p.read_text().replace('  document.documentElement.classList.add("has-touch");\n', ""))
+        self.original_release("0.13.33", 49, edit=edit)
+        r = self.sync("--ref", "v0.13.33")
+        self.assertEqual(r.returncode, 4, r.stderr)
+        f = fields(r)
+        self.assertEqual((f["status"], f["missing"]), ("missing", f'{APP_JS}: classList.add("has-touch")'))
+        self.assert_untouched()
+
+    def test_a_merge_that_takes_the_update_address_away_is_undone(self):
+        def edit(d):
+            p = d / GRADLE
+            p.write_text(p.read_text().replace('project.findProperty("updateRepo")', 'project.findProperty("repo")'))
+        self.original_release("0.13.33", 49, edit=edit)
+        r = self.sync("--ref", "v0.13.33")
+        self.assertEqual(r.returncode, 4, r.stderr)
+        self.assertIn('project.findProperty("updateRepo")', fields(r)["missing"])
+        self.assert_untouched()
+
+    def test_an_unknown_ref_is_an_error(self):
+        r = self.sync("--ref", "v9.9.9")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("no tag, branch or commit called v9.9.9", r.stderr)
+        self.assert_untouched()
+
+    def test_a_dirty_tree_is_an_error(self):
+        (self.fork / "README.md").write_text("changed\n")
+        r = self.sync("--ref", "v0.13.24")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("working tree has changes", r.stderr)
+
+    def test_no_merge_on_top_of_a_merge(self):
+        def edit(d):
+            p = d / APP_JS
+            p.write_text(p.read_text().replace('var row = "base row";', 'var row = "new row";'))
+        self.original_release("0.13.33", 49, edit=edit)
+        self.g(self.fork, "fetch", "-q", str(self.up), "tag", "v0.13.33")
+        subprocess.run(["git", "merge", "--no-commit", "v0.13.33"], cwd=self.fork, capture_output=True, text=True)
+        r = self.sync("--ref", "v0.13.33")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("a merge is already in progress", r.stderr)
+
+
+class ResolveGradle(unittest.TestCase):
+    CONFLICT = (
+        "android {\n"
+        "    defaultConfig {\n"
+        "<<<<<<< HEAD\n"
+        "        versionCode = 40\n"
+        '        versionName = "0.13.24"\n'
+        "        // this fork's lines\n"
+        '        (project.findProperty("versionCode") as String?)?.let { versionCode = it }\n'
+        "=======\n"
+        "        versionCode = 49\n"
+        '        versionName = "0.13.33"\n'
+        ">>>>>>> v0.13.33\n"
+        "    }\n"
+        "}\n"
+    )
+    SETTLED = (
+        "android {\n"
+        "    defaultConfig {\n"
+        "        versionCode = 49\n"
+        '        versionName = "0.13.33"\n'
+        "        // this fork's lines\n"
+        '        (project.findProperty("versionCode") as String?)?.let { versionCode = it }\n'
+        "    }\n"
+        "}\n"
+    )
+
+    def test_the_originals_version_wins_and_the_fork_keeps_its_lines(self):
+        self.assertEqual(su.resolve_gradle(self.CONFLICT), self.SETTLED)
+
+    def test_two_conflicts_are_both_settled(self):
+        text = self.CONFLICT + self.CONFLICT
+        self.assertEqual(su.resolve_gradle(text), self.SETTLED + self.SETTLED)
+
+    def test_a_text_without_a_conflict_is_returned_as_it_is(self):
+        self.assertEqual(su.resolve_gradle(self.SETTLED), self.SETTLED)
+
+    def test_anything_else_in_the_originals_part_is_not_settled(self):
+        for theirs in ('        versionName = "0.13.33"\n        versionNameSuffix = ""\n',
+                       '        targetSdk = 35\n',
+                       '        versionCode = 49\n        // a note\n        versionName = "0.13.33"\n'):
+            head, _, tail = self.CONFLICT.partition("=======\n")
+            text = head + "=======\n" + theirs + tail
+            self.assertIsNone(su.resolve_gradle(text), theirs)
+
+    def test_a_version_line_the_fork_does_not_have_is_not_settled(self):
+        head, _, tail = self.CONFLICT.partition("=======\n")
+        text = head.replace("        versionCode = 40\n", "") + "=======\n" + tail
+        self.assertIsNone(su.resolve_gradle(text))
+
+    def test_a_block_that_does_not_end_is_not_settled(self):
+        self.assertIsNone(su.resolve_gradle(self.CONFLICT.replace(">>>>>>> v0.13.33\n", "")))
+        self.assertIsNone(su.resolve_gradle(self.CONFLICT.replace("=======\n", "")))
+
+    def test_version_lines(self):
+        self.assertEqual(su.version_lines(self.CONFLICT),
+                         {"Code": "versionCode = 49", "Name": 'versionName = "0.13.33"'})   # the last one wins
+        self.assertEqual(su.version_lines(self.SETTLED),
+                         {"Code": "versionCode = 49", "Name": 'versionName = "0.13.33"'})
+
+
+class KeepList(unittest.TestCase):
+    def test_everything_the_fork_added_is_in_this_fork(self):
+        """The lines the script checks after a merge are lines this fork really has."""
+        self.assertEqual(su.missing_pieces(ROOT), [])
+
+
+if __name__ == "__main__":
+    unittest.main()

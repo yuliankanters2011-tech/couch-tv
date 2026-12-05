@@ -146,6 +146,30 @@ Every push to `main` that changes the app publishes the next release (Actions, *
 releases are signed with the key in the repository secret `DEBUG_KEYSTORE`, which is what lets
 Android install one over the last; a release signed with another key would be refused.
 
+### Following the original project
+
+The original project (Seagey/couch-tv) keeps getting releases. Actions, **Upstream sync**
+(`.github/workflows/upstream-sync.yml`) looks every hour whether a new release is out. When it is,
+`scripts/sync-upstream.py` merges it into `main`. The touch control, the update address and the
+version overrides of this fork stay: the script settles the one conflict that comes back every time
+(the version in `build.gradle.kts`, where the original's numbers win) and checks the merged tree for
+this fork's own lines before it commits. Then **Release APK** is started and publishes the next
+`couch-tv-home.apk`, which the tablet offers under Home settings, Updates. Nothing is installed on
+the tablet by itself.
+
+A merge that needs a person (another conflict, or something of this fork's that the merge took away)
+is not pushed: the run fails and opens an issue. To merge something else, for example the newest
+commits that are not in a release yet: Actions, **Upstream sync**, Run workflow, and fill in `main`.
+
+### A Couch TV account on a tablet build
+
+The link to a Couch TV Studio account is in this build, the same as in the original (AccountLink.kt,
+the `SetupLink` receiver, the page's Designs rows). It is normally made by Couch TV Setup on a
+computer, which sends it to the app over ADB. Setup does that only after it has installed its own
+APK, and Android refuses that over a build signed with another key, so Setup cannot link a tablet
+build that is already installed. A design code from the website, typed on the tablet under Home
+settings, Designs, needs no link and works as it does everywhere else.
+
 ## Kids mode
 
 New, since 0.13, and optional: it is off unless you set it up, and a household

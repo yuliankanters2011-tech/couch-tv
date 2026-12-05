@@ -1,0 +1,183 @@
+# Keeps this fork level with the original project (Seagey/couch-tv) and gives the tablet a new APK
+# whenever the original publishes a release.
+#
+# Every hour this asks GitHub for the newest release of the original project. When this fork's main
+# does not have it yet, scripts/sync-upstream.py merges it (this fork's touch control and its own
+# update settings stay), the checks below run on the merged tree, the merge is pushed to main and
+# Release APK is started: it builds the next couch-tv-home.apk and publishes it, and the app on a
+# tablet offers it under Home settings, Updates.
+#
+# A push made with the workflow's own token starts no other workflow, which is why Release APK is
+# started here with "gh workflow run" instead of waiting for the push to do it.
+#
+# When a merge needs a person (a conflict the script does not settle, or something of this fork's
+# that the merge took away) nothing is pushed and an issue is opened.
+#
+# GitHub stops the hourly runs of a public repository that has seen no activity for 60 days. The
+# Actions page then shows a button to start them again.
+name: Upstream sync
+
+on:
+  schedule:
+    - cron: "17 * * * *"      # every hour, a little past the hour
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "What to merge from Seagey/couch-tv: a tag such as v0.13.33, or main for the newest commits. Empty: the newest release."
+        required: false
+        default: ""
+      push:
+        description: "Push the merge to main and publish a new APK (off: only try the merge)"
+        type: boolean
+        required: false
+        default: true
+
+permissions:
+  contents: write      # push the merge to main
+  actions: write       # start Release APK
+  issues: write        # say when a merge needs a person
+
+concurrency:
+  group: upstream-sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Only from main
+        run: |
+          if [ "$GITHUB_REF" != "refs/heads/main" ]; then
+            echo "::error::The sync runs from main only: this run is on ${GITHUB_REF#refs/heads/}."
+            exit 1
+          fi
+
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Merge the newest release of the original project
+        id: sync
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REF: ${{ inputs.ref }}
+        run: |
+          args=()
+          if [ -n "$REF" ]; then args+=(--ref "$REF"); fi
+          code=0
+          python3 scripts/sync-upstream.py "${args[@]}" > "$RUNNER_TEMP/sync.out" 2> "$RUNNER_TEMP/sync.err" || code=$?
+          cat "$RUNNER_TEMP/sync.err" >&2
+          cat "$RUNNER_TEMP/sync.out"
+          while IFS='=' read -r key value; do
+            case "$key" in
+              status|upstream|ref|commit|version) echo "$key=$value" >> "$GITHUB_OUTPUT" ;;
+            esac
+          done < "$RUNNER_TEMP/sync.out"
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+
+      - name: Nothing to do
+        if: steps.sync.outputs.code == '0' && steps.sync.outputs.status == 'up-to-date'
+        env:
+          UPSTREAM: ${{ steps.sync.outputs.upstream }}
+          SYNC_REF: ${{ steps.sync.outputs.ref }}
+        run: |
+          echo "This fork already has $UPSTREAM $SYNC_REF."
+          echo "This fork already has $UPSTREAM $SYNC_REF." >> "$GITHUB_STEP_SUMMARY"
+
+      - name: This fork's checks
+        if: steps.sync.outputs.code == '0' && steps.sync.outputs.status == 'merged'
+        run: |
+          python3 tests/test_next_release_version.py
+          python3 tests/test_sync_upstream.py
+          node --check tv-home/web/app.js
+          node tests/test_setup_link.js
+
+      - name: Push to main
+        if: steps.sync.outputs.code == '0' && steps.sync.outputs.status == 'merged' && (github.event_name != 'workflow_dispatch' || inputs.push)
+        env:
+          UPSTREAM: ${{ steps.sync.outputs.upstream }}
+          SYNC_REF: ${{ steps.sync.outputs.ref }}
+          SYNC_COMMIT: ${{ steps.sync.outputs.commit }}
+          SYNC_VERSION: ${{ steps.sync.outputs.version }}
+        run: |
+          git push origin HEAD:main
+          {
+            echo "### Merged $UPSTREAM $SYNC_REF"
+            echo
+            echo "- commit: \`$SYNC_COMMIT\`"
+            echo "- the version in build.gradle.kts is now $SYNC_VERSION"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Publish the new APK
+        if: steps.sync.outputs.code == '0' && steps.sync.outputs.status == 'merged' && (github.event_name != 'workflow_dispatch' || inputs.push)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SYNC_REF: ${{ steps.sync.outputs.ref }}
+        run: |
+          # Release APK takes the original's release from here and names it in the release notes
+          case "$SYNC_REF" in
+            ""|*[!A-Za-z0-9._-]*) gh workflow run release.yml --ref main ;;
+            *) gh workflow run release.yml --ref main -f upstream="$SYNC_REF" ;;
+          esac
+          echo "Release APK was started for $SYNC_REF; it publishes the next couch-tv-home.apk."
+
+      - name: A merge that needs a person
+        if: steps.sync.outputs.code == '3' || steps.sync.outputs.code == '4'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CODE: ${{ steps.sync.outputs.code }}
+          SYNC_REF: ${{ steps.sync.outputs.ref }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          if [ "$CODE" = "3" ]; then
+            heading="Bestanden die een persoon moet samenvoegen:"
+          else
+            heading="Wat de merge heeft weggenomen:"
+          fi
+          {
+            printf '%s\n' \
+              "De automatische synchronisatie met Seagey/couch-tv kon niet doorgaan." \
+              "" \
+              "- Run: $RUN_URL" \
+              "- Wat er is geprobeerd: $SYNC_REF" \
+              "" \
+              "$heading"
+            grep -E '^(conflict|missing)=' "$RUNNER_TEMP/sync.out" | sed 's/^conflict=/- `/; s/^missing=/- `/; s/$/`/' || true
+            printf '%s\n' \
+              "" \
+              "Er is niets gepusht en er is geen nieuwe APK gemaakt; de tablet houdt de versie die hij heeft." \
+              "" \
+              "Oplossen: de merge met de hand doen, met behoud van de touch-code en de eigen update-instellingen van deze fork, en naar main pushen. Of deze run aan een agent laten zien." \
+              "" \
+              '```' \
+              "git fetch https://github.com/Seagey/couch-tv.git --tags" \
+              "git merge $SYNC_REF" \
+              '```'
+          } > "$RUNNER_TEMP/issue.md"
+          gh label create upstream-sync --description "De synchronisatie met het originele project" --color 1D76DB 2>/dev/null || true
+          n=$(gh issue list --state open --label upstream-sync --json number --jq '.[0].number // empty')
+          if [ -n "$n" ]; then
+            gh issue comment "$n" --body-file "$RUNNER_TEMP/issue.md"
+          else
+            gh issue create --title "Synchronisatie met Seagey/couch-tv vraagt een persoon" --body-file "$RUNNER_TEMP/issue.md" --label upstream-sync
+          fi
+          cat "$RUNNER_TEMP/issue.md" >> "$GITHUB_STEP_SUMMARY"
+          exit 1
+
+      - name: Stop when the sync could not run
+        if: steps.sync.outputs.code != '0' && steps.sync.outputs.code != '3' && steps.sync.outputs.code != '4'
+        env:
+          CODE: ${{ steps.sync.outputs.code }}
+        run: |
+          echo "::error::The sync did not run (exit code $CODE). See the step above."
+          exit 1
