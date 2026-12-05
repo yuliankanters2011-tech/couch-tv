@@ -27,6 +27,10 @@ on:
         description: "Version to publish, for example 0.13.24.2. Empty: the next one."
         required: false
         default: ""
+      upstream:
+        description: "What this build has from the original project, for the release notes (for example v0.13.33). Empty: nothing."
+        required: false
+        default: ""
 
 permissions:
   contents: write
@@ -156,6 +160,7 @@ jobs:
           VERSION_CODE: ${{ steps.version.outputs.code }}
           PREV_TAG: ${{ steps.version.outputs.prev_tag }}
           PREV_SIGNER: ${{ steps.version.outputs.prev_signer }}
+          UPSTREAM: ${{ inputs.upstream }}
         run: |
           tag="v$VERSION"
           if gh release view "$tag" > /dev/null 2>&1; then
@@ -167,6 +172,10 @@ jobs:
             "" \
             "- It is signed with this fork's own key, so the app on a tablet can update itself from Home settings, Updates. It does not install over the official Couch TV from Seagey/couch-tv." \
             "- It has not been tried on a real tablet yet: the touch control has only run in a desktop browser with touch emulation.")
+          case "$UPSTREAM" in
+            ""|*[!A-Za-z0-9._-]*) ;;
+            *) notes="$notes"$'\n'"- It has the original project's $UPSTREAM (https://github.com/Seagey/couch-tv), merged by Upstream sync." ;;
+          esac
           if [ -n "$PREV_TAG" ] && [ "$PREV_SIGNER" != "$(cat "$RUNNER_TEMP/key.sha256")" ]; then
             notes="$notes"$'\n'"- This is the first release with this key. Install this one by hand (uninstall the previous test build first); the releases after it can be installed from the app."
           fi
