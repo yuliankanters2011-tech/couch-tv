@@ -220,6 +220,51 @@ class Sync(unittest.TestCase):
         self.assertIn('project.findProperty("updateRepo")', fields(r)["missing"])
         self.assert_untouched()
 
+    def test_the_originals_workflow_changes_are_left_out(self):
+        # a workflow may not push changes to workflow files: this fork's own stay, the original's are named
+        wf = self.fork / ".github/workflows/build.yml"
+        wf.parent.mkdir(parents=True, exist_ok=True)
+        wf.write_text("name: Build\non: push\n")
+        self.g(self.fork, "add", "-A")
+        self.g(self.fork, "commit", "-q", "-m", "a workflow of the original's, in this fork")
+        self.head = self.rev(self.fork, "HEAD")
+
+        def edit(d):      # the original changes it and adds another one: both sides added build.yml
+            (d / ".github/workflows").mkdir(parents=True, exist_ok=True)
+            (d / ".github/workflows/build.yml").write_text("name: Build\non: [push, pull_request]\n")
+            (d / ".github/workflows/lint.yml").write_text("name: Lint\n")
+        self.original_release("0.13.33", 49, edit=edit)
+        r = self.sync("--ref", "v0.13.33")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        f = fields(r)
+        self.assertEqual((f["status"], f["workflows"]), ("merged", "2"))
+        self.assertEqual(sorted(l.split("=", 1)[1] for l in r.stdout.splitlines() if l.startswith("workflow=")),
+                         [".github/workflows/build.yml", ".github/workflows/lint.yml"])
+        self.assertEqual(wf.read_text(), "name: Build\non: push\n")
+        self.assertFalse((self.fork / ".github/workflows/lint.yml").exists())
+        self.assertEqual(self.g(self.fork, "diff", "--name-only", "HEAD^1", "HEAD", "--", ".github/workflows").stdout, "")
+        self.assertIn('versionName = "0.13.33"', (self.fork / GRADLE).read_text())      # the rest of the merge is there
+        self.assertIn("left out", self.g(self.fork, "log", "-1", "--pretty=%b").stdout)
+
+    def test_a_workflow_file_both_sides_changed_is_kept_as_this_fork_has_it(self):
+        # a clean merge: the original changes one line of build.yml, this fork added another
+        (self.up / ".github/workflows").mkdir(parents=True, exist_ok=True)
+        (self.up / ".github/workflows/build.yml").write_text("name: Build\non: push\njobs: {}\n")
+        self.g(self.up, "add", "-A")
+        self.g(self.up, "commit", "-q", "-m", "a workflow")
+        self.g(self.fork, "fetch", "-q", str(self.up), "main:refs/remotes/origin/main")
+        self.g(self.fork, "merge", "-q", "--no-edit", "refs/remotes/origin/main")
+        (self.fork / ".github/workflows/build.yml").write_text("name: Build\non: push\njobs: {}\n# this fork's line\n")
+        self.g(self.fork, "commit", "-qam", "this fork's workflow line")
+        self.head = self.rev(self.fork, "HEAD")
+        self.original_release("0.13.33", 49, edit=lambda d: (d / ".github/workflows/build.yml").write_text(
+            "name: Build\non: [push, pull_request]\njobs: {}\n"))
+        r = self.sync("--ref", "v0.13.33")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(fields(r)["workflows"], "1")
+        self.assertEqual((self.fork / ".github/workflows/build.yml").read_text(),
+                         "name: Build\non: push\njobs: {}\n# this fork's line\n")
+
     def test_an_unknown_ref_is_an_error(self):
         r = self.sync("--ref", "v9.9.9")
         self.assertEqual(r.returncode, 1)
@@ -367,6 +412,29 @@ class NewestRelease(unittest.TestCase):
         os.environ.pop("GH_TOKEN", None)
         os.environ.pop("GITHUB_TOKEN", None)
         self.assertEqual(su.latest_release("Seagey/couch-tv", "https://example.test/x.git"), "v0.13.33")
+
+
+class NoToken(unittest.TestCase):
+    def test_this_forks_token_is_not_sent_to_the_original_project(self):
+        """A workflow's checkout leaves this repository's token in git; every call to the original
+        project takes it away again."""
+        calls = []
+        real = su.run_git
+
+        def spy(args, cwd=None):
+            calls.append(list(args))
+            return subprocess.CompletedProcess(args, 1, "", "")
+        su.run_git = spy
+        self.addCleanup(setattr, su, "run_git", real)
+        with self.assertRaises(RuntimeError):
+            su.fetch("https://github.com/Seagey/couch-tv.git", "v1.2.3")
+        with self.assertRaises(RuntimeError):
+            su.newest_tag("https://github.com/Seagey/couch-tv.git")
+        to_original = [c for c in calls if "fetch" in c or "ls-remote" in c]
+        self.assertEqual(len(to_original), 3)        # the tag, the branch, the list of tags
+        for c in to_original:
+            at = c.index("fetch") if "fetch" in c else c.index("ls-remote")
+            self.assertEqual(c[at - 2:at], su.NO_TOKEN)      # right before the git command itself
 
 
 class KeepList(unittest.TestCase):
