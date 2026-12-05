@@ -60,6 +60,12 @@ jobs:
           # does not take it (it is made for this repository). The push below brings its own.
           persist-credentials: false
 
+      - name: A name for the merge commit
+        # checkout leaves git without a committer, and a merge wants one before it starts
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"

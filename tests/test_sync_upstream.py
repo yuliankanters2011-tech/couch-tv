@@ -125,9 +125,9 @@ class Sync(unittest.TestCase):
             self.g(self.up, "tag", tag)
         return self.rev(self.up, "HEAD")
 
-    def sync(self, *args):
+    def sync(self, *args, env=None):
         return subprocess.run([sys.executable, str(ROOT / "scripts/sync-upstream.py"), "--url", str(self.up), *args],
-                              cwd=self.fork, capture_output=True, text=True)
+                              cwd=self.fork, capture_output=True, text=True, env=env)
 
     def assert_untouched(self):
         self.assertEqual(self.rev(self.fork, "HEAD"), self.head)
@@ -225,6 +225,18 @@ class Sync(unittest.TestCase):
         self.assertEqual(r.returncode, 1)
         self.assertIn("no tag, branch or commit called v9.9.9", r.stderr)
         self.assert_untouched()
+
+    def test_a_computer_without_a_git_identity(self):
+        # a workflow's checkout leaves no user.name and user.email; the merge must go through all the same
+        self.original_release("0.13.33", 49)
+        for name in ("user.name", "user.email"):
+            self.g(self.fork, "config", "--unset", name)
+        env = dict(os.environ, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_SYSTEM=os.devnull)
+        r = self.sync("--ref", "v0.13.33", env=env)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(fields(r)["status"], "merged")
+        self.assertEqual(self.g(self.fork, "log", "-1", "--pretty=%cn <%ce>").stdout.strip(),
+                         "couch-tv sync <couch-tv-sync@users.noreply.github.com>")
 
     def test_a_dirty_tree_is_an_error(self):
         (self.fork / "README.md").write_text("changed\n")
