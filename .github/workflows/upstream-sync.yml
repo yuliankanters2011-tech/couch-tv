@@ -56,6 +56,9 @@ jobs:
         with:
           ref: main
           fetch-depth: 0
+          # The token checkout leaves in git would be sent to the original project as well, which
+          # does not take it (it is made for this repository). The push below brings its own.
+          persist-credentials: false
 
       - uses: actions/setup-python@v5
         with:
@@ -77,6 +80,10 @@ jobs:
           code=0
           python3 scripts/sync-upstream.py "${args[@]}" > "$RUNNER_TEMP/sync.out" 2> "$RUNNER_TEMP/sync.err" || code=$?
           cat "$RUNNER_TEMP/sync.err" >&2
+          if [ "$code" != "0" ]; then
+            # the reason as an annotation, so it can be read on the run's page without the log
+            head -10 "$RUNNER_TEMP/sync.err" | while IFS= read -r line; do echo "::error::$line"; done
+          fi
           cat "$RUNNER_TEMP/sync.out"
           while IFS='=' read -r key value; do
             case "$key" in
@@ -109,8 +116,11 @@ jobs:
           SYNC_REF: ${{ steps.sync.outputs.ref }}
           SYNC_COMMIT: ${{ steps.sync.outputs.commit }}
           SYNC_VERSION: ${{ steps.sync.outputs.version }}
+          GH_TOKEN: ${{ github.token }}
         run: |
-          git push origin HEAD:main
+          # the token goes to this repository only, for this one push
+          git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)" \
+            push origin HEAD:main
           {
             echo "### Merged $UPSTREAM $SYNC_REF"
             echo

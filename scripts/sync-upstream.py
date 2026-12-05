@@ -85,11 +85,11 @@ def out(**kw):
         print(f"{k}={v}")
 
 
-def latest_release(upstream):
-    """The tag of the newest release of the original project (not a draft, not a pre-release)."""
+def release_from_api(upstream, token=None):
+    """The tag of the newest release of the original project (not a draft, not a pre-release), as
+    GitHub's API says. Raises RuntimeError when it cannot be had."""
     req = urllib.request.Request(f"https://api.github.com/repos/{upstream}/releases/latest",
                                  headers={"Accept": "application/vnd.github+json", "User-Agent": "couch-tv-fork-sync"})
-    token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
     if token:
         req.add_header("Authorization", f"Bearer {token}")
     try:
@@ -97,10 +97,36 @@ def latest_release(upstream):
             data = json.load(r)
     except (urllib.error.URLError, OSError, ValueError) as e:
         raise RuntimeError(f"could not ask GitHub for the newest release of {upstream}: {e}") from e
-    tag = data.get("tag_name")
+    tag = data.get("tag_name") if isinstance(data, dict) else None
     if not isinstance(tag, str) or not tag:
         raise RuntimeError(f"GitHub's answer for {upstream} has no tag_name")
     return tag
+
+
+def newest_tag(url):
+    """The highest release tag of the original project that git itself knows (v1.2.3: numbers and
+    dots, so no pre-release). For when GitHub's API cannot be asked."""
+    r = git("ls-remote", "--tags", "--refs", url, check=False)
+    if r.returncode != 0:
+        raise RuntimeError(f"could not list the tags of {upstream_url(url)}: {(r.stderr or r.stdout).strip()[:300]}")
+    tags = [line.split("refs/tags/", 1)[1] for line in r.stdout.splitlines() if "refs/tags/" in line]
+    plain = [t for t in tags if re.fullmatch(r"v?[0-9]+(\.[0-9]+)+", t)]
+    if not plain:
+        raise RuntimeError(f"{upstream_url(url)} has no release tag")
+    return max(plain, key=lambda t: [int(x) for x in t.removeprefix("v").split(".")])
+
+
+def latest_release(upstream, url):
+    """The newest release of the original project: GitHub's own answer when it can be had (with the
+    workflow's token, then without it: a token made for this fork may not read another project),
+    otherwise the highest release tag git knows."""
+    token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
+    for use in ([token, None] if token else [None]):
+        try:
+            return release_from_api(upstream, use)
+        except RuntimeError as e:
+            say(str(e))
+    return newest_tag(url)
 
 
 def fetch(url, ref):
@@ -242,7 +268,7 @@ def main():
         if git("status", "--porcelain").stdout.strip():
             sys.exit("sync: the working tree has changes; commit or stash them first")
 
-        ref = a.ref.strip() or latest_release(a.upstream)
+        ref = a.ref.strip() or latest_release(a.upstream, url)
         say(f"fetching {a.upstream} {ref}")
         commit = fetch(url, ref)
         if git("merge-base", "--is-ancestor", commit, "HEAD", check=False).returncode == 0:
