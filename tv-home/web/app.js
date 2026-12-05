@@ -35,7 +35,7 @@
   if (KEY) { try { localStorage.setItem("couchtv.key", KEY); } catch (e) {} }
   else { try { KEY = localStorage.getItem("couchtv.key") || ""; } catch (e) {} }
   // which TV this page is on (the launcher adds ?tv=<id> on any TV that is not the default); none = living room
-  var TV_ID = (Q.match(/[?&]tv=([a-z-]+)/) || [])[1] || "";
+  var TV_ID = (Q.match(/[?&]tv=([a-z0-9-]+)/) || [])[1] || "";
   // The launcher's saved copy of this page, opened when the computer is off (or when there is no
   // computer at all): scenes, clock, weather straight from Open-Meteo and the apps in the saved
   // order; nothing that needs the bridge.
@@ -73,7 +73,7 @@
     else if (k === "kwretry" && window.kwArtRetry) window.kwArtRetry(n);   // a Keep watching picture is asked for again (#274)
     else if (k === "kwgone" && window.kwArtGone) window.kwArtGone(n);   // its app's banner did not come either: the title (g03)
   }, true);
-  // No place set yet (no config.json weather, nothing picked in Home settings, Location): no weather and
+  // No place set yet (no config.json weather, nothing set from the phone page or Couch TV Studio): no weather and
   // no made up town. The weather tiles ask for a town instead (widgets.js noWx), never a sample place.
   var WX_NONE = { lat: null, lon: null, place: "", timezone: "auto" };
   var WXCFG = WX_NONE;
@@ -133,6 +133,8 @@
   var IDLE_PHOTO_STEPS = [0, 5, 10, 15, 30, 60];
   var IDLE_PHOTO_SECONDS = 0, idlePhotoTimer = null, idlePhotoActive = false;
   var WX_AMBIENT = true, WX_SUN_GRADE = true;
+  function wxAmbientOk(v) { return v === true || v === false || v === "snow" || v === "rain"; }
+  function wxFixed() { return WX_AMBIENT === "snow" || WX_AMBIENT === "rain"; }   // an effect that shows whatever the weather is
   // Now playing (#31), on unless switched off; the navigation sound: system, soft or off (#32)
   var NP_ON = true, KW_ON = true, SOUND_STYLE = "system", START_FOCUS = "keep_watching",
     SPOTIFY = {
@@ -575,7 +577,7 @@
   // HOME-DETAILS-PAYLOAD.md). What the last pack left is kept on this TV (tvhome.home.account, page
   // storage and the launcher's own store); the people go into the same list Home settings, People keeps
   // (tvhome.people.list, handed to the bridge or the on-TV app like any change made here) and the town
-  // into Home settings, Location (ST.place). Photos stay only in tvhome.home.account: never sent to a
+  // into the TV's town (ST.place, set from the phone page). Photos stay only in tvhome.home.account: never sent to a
   // bridge, never in a design, never in Share this home.
   // The record (with the photos) goes in the launcher's private store when there is one (TVOS.keepPrivate,
   // left out of Android's backups, as the things typed at home are), else this page's own storage.
@@ -826,7 +828,7 @@
     (p.add || []).forEach(function (a) { fetchAccountPhoto(a.pid, a.url, a.taken); });
     return changed;
   }
-  // what mergeHome worked out, kept: the record (with the photos), the town in Location, the guest Wi-Fi in At home, and (pack v2) the
+  // what mergeHome worked out, kept: the record (with the photos), the home's town (from the phone, Studio or the account page), the guest Wi-Fi in At home, and (pack v2) the
   // details in At home, the account's photos and the keys. The people are the caller's (the list on screen changes differently at start and later).
   function keepHome(r) {
     var prevDetails = ACCOUNT && ACCOUNT.details || null;
@@ -1025,7 +1027,8 @@
     WX_SHOW = ST.wx_show !== false;
     WX_F = (ST.wx_unit || HOME.wx_unit) === "f";   // Home settings, else home.wx_unit in config.json
     WX_EVERY = [15, 30, 60].indexOf(ST.wx_every) >= 0 ? ST.wx_every : 30;
-    WX_AMBIENT = typeof ST.ambient_weather === "boolean" ? ST.ambient_weather : HOME.ambient_weather === true;   // off unless chosen
+    // off unless chosen: true follows the real weather, "snow" or "rain" shows that effect all the time (old designs only have true and false)
+    WX_AMBIENT = wxAmbientOk(ST.ambient_weather) ? ST.ambient_weather : wxAmbientOk(HOME.ambient_weather) ? HOME.ambient_weather : false;
     WX_SUN_GRADE = typeof ST.ambient_sun_grade === "boolean" ? ST.ambient_sun_grade : HOME.ambient_sun_grade === true;
     SHAB_ON = typeof ST.shabbat === "boolean" ? ST.shabbat : HOME.shabbat === true;   // Shabbat times: off unless chosen
     SHAB_LOOK = typeof ST.shabbat_look === "boolean" ? ST.shabbat_look : HOME.shabbat_look !== false;   // with the times, unless switched off
@@ -1145,6 +1148,12 @@
     // people added, renamed or removed in Home settings with no bridge to keep them
     var lst = kept("tvhome.people.list");
     if (lst && Array.isArray(lst.people) && (lst.pending || ALONE)) people = lst.people;
+    // with no computer a kids profile is set up in config.json alone: it stays with its person however
+    // the names were changed on the phone (savePeopleList keeps names, not kids_mode)
+    if (ALONE) people = people.map(function (p) {
+      var c = (CFG.people || []).filter(function (x) { return x && p && x.id === p.id && x.kids_mode; })[0];
+      return c ? Object.assign({}, p, { kids_mode: c.kids_mode }) : p;
+    });
     setPeople(localPeopleOrder(people, OFFLINE));
     newApps = kept("tvhome.apps.new") || [];
   }
@@ -1473,7 +1482,7 @@
 
   // The town as the home draws it: only the place's own name, the part before the first comma
   // ("Ballarat", never "Ballarat, City of Ballarat, Victoria, Australia": a searched name that long ran to the right edge on
-  // a TCL, 23 Nov 2026). Home settings, Location keeps the full name, so two towns of one name can be told apart.
+  // a TCL, 23 Nov 2026). The town search keeps the full name, so two towns of one name can be told apart.
   function weatherPlace() {
     return String((WXCFG && WXCFG.place) || "").split(",")[0].trim();
   }
@@ -1546,7 +1555,7 @@
         (place ? '<span class="wx-place">' + (DATE_BARS ? town(place) + bar : DOT + town(place) + DOT) + "</span>" : "") + wxIcon(w) + esc(tempText(w.temp)) +
         '<span class="ww">' + (DATE_BARS ? " " : DOT) + esc(wxText(w)) + "</span></span>" : "") +
         // no town yet (never a made up one): say once, in the weather's place, where to pick it
-        (!w && NIGHT && WX_SHOW && !CD && !wxPlaceSet() ? '<span class="wx wx-ask">' + bar + (DATE_BARS ? "" : DOT) + esc(t("wx_ask", { home: t("gear_home"), loc: t("sec_location") })) + "</span>" : "") + "</span>";
+        (!w && NIGHT && WX_SHOW && !CD && !wxPlaceSet() ? '<span class="wx wx-ask">' + bar + (DATE_BARS ? "" : DOT) + esc(t("wx_ask", { home: t("gear_home"), loc: t("sec_phone") })) + "</span>" : "") + "</span>";
     }
     var ic = $("idle-clock"), idate = $("idle-date"), iwx = $("idle-wx");
     if (ic) ic.innerHTML = clockText;
@@ -2818,16 +2827,20 @@
 
   // The ambient weather effects follow the settings: off unless chosen, never under Lighter home or
   // on an old engine (the slow boxes Lighter home is for), and not while an app or Settings is up.
+  // Rain and snow stop where the home goes dark or black: the ambient clock (Smart Idle), Screen off and the OLED look, and in the Loop look.
+  function ambientBlocked() { return LOOP || OLED || idleAmbientActive || screenOffActive; }
   function ambientSync() {
     var a = window.AmbientWeather;
     if (!a) return;
     a.setLighter(LIGHTER || OLD_ENGINE);
-    a.setEnabled(WX_AMBIENT && WX_SHOW && !LOOP);
+    a.setForce(wxFixed() ? WX_AMBIENT : null);
+    var wxOn = !!WX_AMBIENT && (WX_SHOW || wxFixed()) && !ambientBlocked();
+    a.setEnabled(wxOn);
     a.setSunGradeEnabled(WX_SUN_GRADE && !LIGHTER && !OLD_ENGINE && !LOOP);
     // g01: the two full screen layers (the weather canvas and the lighting tint) only while one of them is in
     // use. Left in the page empty, they sat over the scenes and made the browser give the panels and tiles
     // above them layers of their own: 5.8 ms of main thread commit per arrow press at 6x CPU throttle, 0.8 without
-    document.documentElement.classList.toggle("amb-fx", ((WX_AMBIENT && WX_SHOW) || WX_SUN_GRADE) && !LIGHTER && !OLD_ENGINE && !LOOP);
+    document.documentElement.classList.toggle("amb-fx", ((wxOn) || WX_SUN_GRADE) && !LIGHTER && !OLD_ENGINE && !LOOP);
     updateAmbientWeather();
   }
 
@@ -4364,6 +4377,7 @@
       clock();   // the clock rested in the dark
     }
     sceneVideos(!screenOffActive);
+    ambientSync();    // nor rain or snow on a black screen
     if (LOOP) { if (screenOffActive) loopPause(); else loopResume(); }
     designVideo("off", screenOffActive);
     resetIdlePhoto();
@@ -4418,6 +4432,7 @@
       ov.classList.remove("active");
     }
     sceneVideos(!idleAmbientActive);   // no clip decoding behind the ambient clock
+    ambientSync();                     // nor rain or snow behind it
     designVideo("idle", idleAmbientActive);
     loopCover();   // nor the Loop look's
   }
@@ -6675,7 +6690,8 @@
   // also on the computer (/api/settings), so the phone and the TV agree.
   var ST_KEY = "tvhome.settings";
   // Slimmed 27 Nov 2026 (mockup 3): four sections and More. People, photos, town, Wi-Fi and the linking
-  // codes are the account's job now, so Location and People are gone from the TV. SECS is what More opens
+  // codes are the account's job now, so Location and People are gone from the TV (with no computer, names
+  // can still be changed on the phone's page, no account: phonePeopleEdit). SECS is what More opens
   // (football and updates are spliced in before the last one, About, below).
   var PRIMARY = [["phone", "bolt"], ["picture", "look"], ["remote", "apps"], ["thistv", "screen"], ["more", "chevron"]];
   var SECS = [["language", "globe"], ["weather", "cloud"], ["designer", "designer"], ["about", "info"]];
@@ -6921,8 +6937,8 @@
       inputTile: false,                                       // the Inputs tile never shows with a design (inputsTileItem)
       inputs: !!p.dock,                                       // pinned input tiles: in the design's dock (design.js dock), not in its app widgets
       wxNumbers: wx,
-      location: wx || has(PLACE_USE) || WX_AMBIENT || WX_SUN_GRADE,
-      weather: wx || WX_AMBIENT || WX_SUN_GRADE,
+      location: wx || has(PLACE_USE) || WX_AMBIENT === true || WX_SUN_GRADE,
+      weather: wx || !!WX_AMBIENT || WX_SUN_GRADE,   // the Weather section shows for any rain and snow pick, always snow too (its location line is only for the real weather)
       apps: !!p.dock,
       people: !!(p.people || has(PEOPLE_USE)),
       quick: !!(p.quick || has(["quick"])),
@@ -7016,16 +7032,27 @@
   function setupPhoneRows() {
     var rows = [];
     if (inboxCan()) rows.push(inboxRow("top-inbox-now"));
-    rows.push(info("phone-note", t("set_phone2_head"), "", t("set_phone2_sub")));
+    // no code is drawn where phoneQr() draws none (phoneLinkFn null, or no QR maker): then say where to go, never "scan the code"
+    var noCode = !phoneLinkFn() || !window.TVQR;
+    rows.push(info("phone-note", t("set_phone2_head"), "", t(noCode ? "set_phone2_sub_nocode" : "set_phone2_sub")));
     return rows;
+  }
+  // How the home is running (Home settings, This TV, Running). With no home computer, but a computer with Couch TV Setup looking
+  // after this TV (the TV's couchtv_helper_seen is fresh), it says that computer opens Couch TV at switch on.
+  function runWord() {
+    var run = ALONE || ON_TV ? "run_alone" : OFFLINE ? "run_off" : data.bridge === false ? "run_quiet" : "run_bridge";
+    if (run === "run_alone") { try { if (TV && TV.helperSeen && TV.helperSeen()) run = "run_helper"; } catch (e) {} }
+    return run;
   }
   // This TV: its name from the account when it has one, the version, and how it is running.
   function thisTvRows() {
     var ver = "";
     try { ver = TV && TV.version ? TV.version() : ""; } catch (e) {}
-    var run = ALONE || ON_TV ? "run_alone" : OFFLINE ? "run_off" : data.bridge === false ? "run_quiet" : "run_bridge";
+    var run = runWord();
     var rows = [];
     if (thisTvName()) rows.push(info("tv-name", "Name", thisTvName()));
+    // Open Couch TV when the TV comes on: here at the top of This TV, not under More, Help and reset (emulator round 3, bug 6)
+    rows = rows.concat(wakeRows());
     rows.push(info("ver", t("about_version"), ver || t("about_web")));
     rows.push(info("run", t("about_running"), t(run)));
     // what the account sent (names, photos, town, guest Wi-Fi) is changed in the account; this takes it off the TV
@@ -7190,8 +7217,10 @@
         else updateAmbientWeather();
         clock();
       } },
-      { kind: "toggle", key: "wx-ambient", label: t("wx_ambient"), sub: t("wx_ambient_sub"), value: WX_AMBIENT ? t("on") : t("off"), act: function () {
-        WX_AMBIENT = !WX_AMBIENT; ST.ambient_weather = WX_AMBIENT; saveSettings();
+      { kind: "cycle", key: "wx-ambient", label: t("wx_ambient"), sub: LIGHTER ? t("wx_ambient_off_lighter") : OLD_ENGINE ? t("wx_ambient_off_engine") : OLED || LOOP ? t("wx_ambient_off_look") : t("wx_ambient_sub"),
+        value: WX_AMBIENT === "snow" ? t("wx_ambient_snow") : WX_AMBIENT === "rain" ? t("wx_ambient_rain") : WX_AMBIENT ? t("wx_ambient_real") : t("off"), act: function () {
+        WX_AMBIENT = !WX_AMBIENT ? true : WX_AMBIENT === true ? "snow" : WX_AMBIENT === "snow" ? "rain" : false;   // Off, Match the real weather, Always snow, Always rain
+        ST.ambient_weather = WX_AMBIENT; saveSettings();
         ambientSync();
       } },
       { kind: "toggle", key: "wx-sun-grade", label: t("wx_sun_grade"), sub: t("wx_sun_grade_sub"), value: WX_SUN_GRADE ? t("on") : t("off"), act: function () {
@@ -7321,7 +7350,7 @@
       rows.push(info("inbox-gone", b.state === "error" ? (b.msg || "Could not reach Couch TV Studio.") : "That code ran out."));
       rows.push({ kind: "action", key: "inbox-new", label: "Show a new code", act: openPhoneInbox });
     }
-    rows.push({ kind: "action", key: "inbox-type", label: "Type the code on the TV instead", sub: "If your phone can't scan the code", act: function () {
+    rows.push({ kind: "action", key: "inbox-type", label: "Type the code on the TV instead", sub: "If your phone does not scan the code", act: function () {
       stopInbox(); SET.sub = null; SET.keyFocus = "design-get"; typeDesignCode("");
     } });
     return rows;
@@ -8542,7 +8571,7 @@
     try { ver = TV && TV.version ? TV.version() : ""; } catch (e) {}
     // the on-TV app (couch-tv-ontv.apk, put on with just a phone) serves this page from the TV itself:
     // there is no computer, so it never says "With the computer" (a TCL beginner test, 19 Nov 2026)
-    var run = ALONE || ON_TV ? "run_alone" : OFFLINE ? "run_off" : data.bridge === false ? "run_quiet" : "run_bridge";
+    var run = runWord();
     var hs = homeState(), homeRows = [];
     if (hs === "ask") homeRows.push({ kind: "action", key: "make-home", label: t("home_row"), sub: t("home_row_sub"), act: requestHome });
     else if (hs === "google_tv") homeRows.push(info("make-home", t("home_row"), "", t("home_google_tv")));
@@ -9118,6 +9147,20 @@
     if (e === "update_busy") return t("hk_wait_update");
     if (e === "other_key" || e === "not_newer" || e === "space" || e === "adb" || e === "slow") return t("hk_err_" + e);
     return t("hk_err");
+  }
+  // "When you switch the TV on" (what this TV will really do, from the app's WakeRules) and the on/off row for
+  // Open Couch TV when the TV comes on. Only with the launcher behind the page; English words from the app.
+  function wakeRows() {
+    var line = "";
+    try { if (TV && TV.switchOnLine) line = String(TV.switchOnLine()); } catch (e) {}
+    if (!line) return [];
+    var rows = [info("wake-line", "When you switch the TV on", "", line.replace(/^When you switch the TV on: /, ""))];
+    var on = true;
+    try { on = !!TV.wakeOn(); } catch (e) {}
+    rows.push({ kind: "toggle", key: "wake-on", label: "Open Couch TV when the TV comes on", value: on ? t("on") : t("off"), act: function () {
+      try { TV.setWakeOn(!on); } catch (e) {}
+    } });
+    return rows;
   }
   function hkRows() {
     var h = hkRead(), v = h && h.view;
@@ -10389,7 +10432,7 @@
     }, function (e) {
       CAL.busy = false;
       var why = String((e && e.message) || "");
-      CAL.err = /blocked/.test(why) ? "This TV cannot read that calendar by itself. It needs the Couch TV app on this TV or a home computer." : /http 40[134]/.test(why) ? "The calendar said no. Check the link is the private address and still works." : "The calendar did not answer. Couch TV tries again soon.";
+      CAL.err = /blocked/.test(why) ? "This TV reads that calendar with the Couch TV app on this TV or a home computer." : /http 40[134]/.test(why) ? "The calendar said no. Check the link is the private address and still works." : "The calendar did not answer. Couch TV tries again soon.";
       CAL.at = Date.now() - CAL_MS + 2 * 60000;   // try again in two minutes
       ahChanged();
       if (zone === "settings") renderSettings();
@@ -10425,7 +10468,7 @@
     }, function (e) {
       STAY.busy = false;
       var why = String((e && e.message) || "");
-      STAY.err = /blocked/.test(why) ? "This TV cannot read that calendar by itself. It needs the Couch TV app on this TV or a home computer." : /http 40[134]/.test(why) ? "The calendar said no. Check the link is the private address and still works." : "The calendar did not answer. Couch TV tries again soon.";
+      STAY.err = /blocked/.test(why) ? "This TV reads that calendar with the Couch TV app on this TV or a home computer." : /http 40[134]/.test(why) ? "The calendar said no. Check the link is the private address and still works." : "The calendar did not answer. Couch TV tries again soon.";
       STAY.at = Date.now() - CAL_MS + 2 * 60000;
       ahChanged();
       if (zone === "settings") renderSettings();
@@ -10752,7 +10795,7 @@
     // screen time
     rows.push(head("Screen time"));
     var s = screenNow(), goal = (r.screen || {}).goal || 0;
-    rows.push(info("ah-screen", "Today", s.ok ? CouchAtHome.hm(s.minutes) : "", s.ok ? "Time in apps on this TV today." : s.why === "access" ? "This TV has not allowed Couch TV to read screen time yet." : s.why === "tv" ? "This TV does not share screen time: it needs a Google TV, Android TV or Fire TV." : s.why === "ontv" ? "Screen time needs Couch TV set up once from a computer, with the free Setup app. The app put on with just a phone cannot read it." : "Needs the Couch TV home app 0.13.2 or newer: Home settings, Updates."));
+    rows.push(info("ah-screen", "Today", s.ok ? CouchAtHome.hm(s.minutes) : "", s.ok ? "Time in apps on this TV today." : s.why === "access" ? "This TV has not allowed Couch TV to read screen time yet." : s.why === "tv" ? "This TV does not share screen time: it needs a Google TV, Android TV or Fire TV." : s.why === "ontv" ? "Screen time needs Couch TV set up once from a computer, with the free Setup app. The app put on from a phone needs that Setup step to read it." : "Needs the Couch TV home app 0.13.2 or newer: Home settings, Updates."));
     rows.push({ kind: "cycle", key: "ah-goal", label: "Daily goal", value: goal ? CouchAtHome.hm(goal) : t("off"), act: function () {
       ahEdit(function (x) { var g = CouchAtHome.GOALS, i = g.indexOf((x.screen || {}).goal || 0); x.screen = { goal: g[(i + 1) % g.length] }; });
     } });
@@ -10903,7 +10946,7 @@
     token: "Home Assistant did not accept that key. Make a new one and paste all of it.",
     unreachable: "The TV could not reach Home Assistant at that address. Check it is on and on the same Wi-Fi. If homeassistant.local does not work, use its number address from Home Assistant: Settings, System, Network.",
     not_ha: "Something answered at that address, but it is not Home Assistant. Check the address and the port (usually 8123).",
-    refused: "This copy of the home cannot set up smart home.", bridge: "The home computer did not answer. Check Couch TV is running on it.",
+    refused: "This copy of the home needs a newer Couch TV to set up smart home.", bridge: "The home computer did not answer. Check Couch TV is running on it.",
     timeout: "That took too long. Try again.", check: "Connect first, then pick what shows.", picks: "That could not be kept. Pick again." };
   function shPicksFrom(st) { return HP().fromStatus(st); }
   function shSection(p) { return HP().section(p); }
@@ -11156,8 +11199,9 @@
     phonePage: function (op, arg) { return phonePageOp(op, arg); } };
   function phonePageOp(op, arg) {
     var later = function () { setTimeout(function () { if (zone !== "settings") restart(); else { SET.dirty = true; renderSettings(); } }, 300); };
-    if (op === "read") return { ok: true, settings: ST, people: NOBODY ? [] : PEOPLE.map(function (p) { return { id: p.id, name: p.name }; }),
+    if (op === "read") return { ok: true, settings: ST, people: phonePeopleView(),
       weather: WXCFG && WXCFG.place ? { place: WXCFG.place } : null };
+    if (op === "people") return phonePeopleEdit(arg);
     if (op === "patch") {
       var pl = arg && arg.place;
       if (pl === null) delete ST.place;
@@ -11183,6 +11227,78 @@
     if (op === "guest") { guestSet(String(arg || "")); return { ok: true, guest: { name: CouchAtHome.guestFull(String(arg || "")) } }; }
     if (op === "code") { if (window.CouchPhonePage) window.CouchPhonePage.showCode(String(arg || ""), 180); return { ok: true }; }
     return { ok: false, error: "unknown" };
+  }
+
+  // ---------------- who watches, changed on the phone's page with no computer (PhoneServer.kt, /api/people) ----------------
+  // No account needed. A person from a Couch TV account is changed in the account: the next send would
+  // undo a change made here.
+  function accountsOwn(p) { return typeof CouchDesignCode !== "undefined" && !!CouchDesignCode.fromAccount && CouchDesignCode.fromAccount(p); }
+  function phonePeopleView() {
+    return NOBODY ? [] : PEOPLE.map(function (p) {
+      var o = { id: p.id, name: p.name };
+      if (accountsOwn(p)) o.account = true;
+      if (p.kids_mode) o.kids_mode = true;
+      return o;
+    });
+  }
+  // One change at a time, made to the list as this TV has it now, so a phone showing an old list never
+  // writes over anyone. Everything else a person carries (colour, kid, guest, kids_mode) stays with them.
+  function phonePeopleEdit(a) {
+    a = a || {};
+    var list = NOBODY ? [] : PEOPLE.map(function (p) { return Object.assign({}, p); });
+    var no = function (msg) { return { ok: false, error: msg }; };
+    var done = function () { return { ok: true, people: phonePeopleView() }; };
+    var i = list.map(function (p) { return p.id; }).indexOf(String(a.id || "")), p = list[i];
+    var name = cleanName(String(a.name || "").replace(/[\u0000-\u001f\u007f\u2028\u2029]/g, " "));
+    var taken = function () {
+      var low = name.toLowerCase();
+      return list.some(function (x) { return x !== p && String(x.name).toLowerCase() === low; });
+    };
+    if (a.op === "add") {
+      p = null;
+      if (!name) return no("Type a name first.");
+      if (list.length >= 12) return no("Twelve people is the most.");
+      if (taken()) return no("There is already someone called " + name + ".");
+      list.push({ id: newPersonId(name, list), name: name });
+    } else if (a.op === "rename" || a.op === "remove" || a.op === "move") {
+      if (!p) return no("That person is not on the TV any more.");
+      if (a.op === "move") {
+        var j = i + (a.by === -1 ? -1 : a.by === 1 ? 1 : 0);
+        if (j === i || j < 0 || j >= list.length) return done();
+        list[i] = list[j]; list[j] = p;
+      } else {
+        if (accountsOwn(p)) return no("That name comes from your Couch TV account. Change it there.");
+        if (a.op === "rename") {
+          if (!name) return no("Type a name first.");
+          if (name === p.name) return done();
+          if (taken()) return no("There is already someone called " + name + ".");
+          p.name = name;
+        } else {
+          if (p.kids_mode) return no("Kids mode is set up for " + p.name + ", so they stay on this TV.");
+          if (list.length < 2) return no("Keep at least one person. You can rename them instead.");
+          list.splice(i, 1);
+        }
+      }
+    } else return no("unknown");
+    phonePeopleKeep(list);
+    return done();
+  }
+  // Kept and drawn at once, with no restart, so the next change from the phone finds the page ready.
+  function phonePeopleKeep(list) {
+    // with no computer Keep watching is Android's own list, the same for everyone: someone new has it too
+    var shared = OFFLINE ? data.showsBy[PEOPLE[0].id] : null, was = who, dirty = SET.dirty;
+    if (zone === "pmenu") closePop();
+    setPeople(list);
+    if (shared) PEOPLE.forEach(function (p) { data.showsBy[p.id] = shared; });
+    if (who !== was) s = 0;
+    savePeopleList();
+    if (zone !== "settings") SET.dirty = dirty;
+    pi = whoIndex();
+    if (zone === "people" && !peopleOn()) zone = "grid";
+    if (typeof CouchDesign !== "undefined" && CouchDesign.dataChanged) CouchDesign.dataChanged("people", PEOPLE.map(function (p) { return [p.id, p.name]; }));
+    kidSync();
+    if (zone === "settings") renderSettings();
+    else if (zone === "grid" || zone === "shelf" || zone === "people" || zone === "quick") paintFocus();
   }
 
   // ---------------- the web widgets (widget-web.js): headlines, scores, markets, the commute ----------------
@@ -11274,7 +11390,7 @@
   }
   function webChanged() { clearTimeout(webTimer); webTimer = setTimeout(function () { if (typeof CouchDesign !== "undefined" && CouchDesign.dataChanged) CouchDesign.dataChanged("web"); }, 150); }
   // The commute's two places, never in a design or on couch-tv servers (a widget's own ride Home settings to the bridge or the TV app; the 0.13.8 one stays on the TV): from
-  // the town set in Location (or config.json's weather place), to the place picked in Home settings,
+  // the home's town (set from the phone, Studio or the account page, or config.json's weather place), to the place picked in Home settings,
   // Couch TV Studio, Commute. Both are towns or suburbs from the place search, about a kilometre wide.
   // w: one Commute widget (the web loader asks for each: widget-web.js places(w)); none: the first one
   function commutePlaces(w) {
@@ -11747,7 +11863,7 @@
     rows.push(info("w-kept", "Kept in this TV's Home settings (and the home computer, if this TV has one). Never in a design, never sent to Couch TV."));
     return rows;
   }
-  // a place setting: the town search (the same one as Location), kept in Home settings (the TV, and the computer at home or the TV app), never in a design or on couch-tv servers
+  // a place setting: the town search (the same Open-Meteo search the phone page uses), kept in Home settings (the TV, and the computer at home or the TV app), never in a design or on couch-tv servers
   var WPLACE = { key: "", q: "", list: null, busy: false, err: false }, wgeoTimer = null, wgeoTicket = 0;
   function placeRows(w, s, rows) {
     var own = cleanPlace(wsOf(w.key)[s.key]) || (w.kind === "commute" && s.key === "to" ? cleanPlace(kept("tvhome.commute")) : null), pk = w.key + ":" + s.key, g = WPLACE.key === pk ? WPLACE : { key: pk, q: "", list: null, busy: false, err: false };
@@ -11768,6 +11884,7 @@
         WPLACE.list = null; WPLACE.q = "";
       } });
     });
+    rows.push(info("loc-credit", t("loc_credit")));
     if (own) rows.push({ kind: "action", key: "wp-town:" + s.key, label: s.key === "to" ? "Forget where you drive to" : "Use your home's town instead", act: function () { wsSet(w.key, s.key, null); if (w.kind === "commute" && s.key === "to") { keep("tvhome.commute", null); webChanged(); } SET.msg = s.key === "to" ? "Forgotten." : w.name + " uses your home's town again."; } });
   }
   function findWidgetPlace(key, q, go) {

@@ -15,6 +15,7 @@ Three locks on the API, because a web page in another tab could otherwise try to
 import hashlib
 import json
 import os
+import re
 import secrets
 import sys
 import threading
@@ -180,6 +181,11 @@ def _attach(tv, ip, route):
     S.tv_key = steps.tv_key(tv)
     S.profile = tvprofile.read(tv, S.facts)
     _remember(ip, S.facts, route=route, key=S.tv_key, **_names(tv))
+    try:
+        if _wake_on(tv):                 # a TV the helper opens Couch TV on is connected again: the helper asks it again at once
+            hconfig.add_wake_tv(_wake_entry(tv))
+    except Exception:
+        pass
     return {"facts": S.facts, "route": route, "profile": S.profile}
 
 
@@ -465,7 +471,9 @@ def _studio_url():
 def helper_state():
     cfg = hconfig.load()
     return {"mode": cfg["mode"], "autostart": hautostart.is_enabled(), "intent": S.intent, "smart_kind": S.smart_kind,
-            "can_autostart": True, "tvs": cfg["tvs"]}
+            "can_autostart": True, "tvs": cfg["tvs"], "wake_tvs": cfg["wake_tvs"],
+            "wake_lost": [t.get("name") or "TV" for t in cfg["wake_tvs"] if t.get("link") == "rejected"],
+            "watch_off": [t.get("name") or "TV" for t in cfg["wake_tvs"] if t.get("watch_off")]}
 
 
 def helper_api(name, body):
@@ -490,12 +498,29 @@ def helper_api(name, body):
             raise TvError("That TV does not need the helper.", "bad_kind")
         hconfig.add_tv(ip, kind, str(body.get("name") or ""))
         return {"ok": True}
+    if name == "pair":
+        return _helper_pair(body)
+    if name == "wake":
+        # "Keep this computer on so Couch TV opens every time the TV turns on": this TV is added to the helper (and the helper turned on),
+        # or taken out. The one choice on the last screen; no technical step.
+        tv = S.tv
+        if tv is None:
+            raise TvError("Connect to the TV first.", "no_tv")
+        if body.get("on") is False:
+            hconfig.remove_wake_tv(ip=S.ip, key=S.tv_key)
+            hconfig.remember_untick(S.tv_key)         # their own choice for this TV: setup does not switch it on again by itself
+            hconfig.remember_untick(S.ip)
+            _wake_release()
+            return {"on": False}
+        return _apply_wake(tv, body.get("allow_helper") is True)
     if name == "on":
         want = body.get("autostart") is True
         moved = want and placement.needs_move()   # a start with the computer that points at a temporary copy would break
         if moved:
             want = False
         hconfig.turn_on(want)
+        if body.get("by") != "wake":
+            _helper_has_other_need()      # the person (or a link, or Connect everything) wants the helper: never the tick alone
         if want:
             hautostart.enable()
         else:
@@ -516,19 +541,140 @@ def helper_api(name, body):
     raise TvError("No such step.", "404")
 
 
-def _auto_helper():
+PIN_KINDS = ("vidaa", "panasonic", "philips", "vizio")
+
+
+def _helper_pair(body):
+    """A TV that shows a PIN (VIDAA, Panasonic, Philips, VIZIO): the helper's bridge asks the TV to show it ({}), then takes it back
+    ({"pin": ...}), so the person types the PIN on the same screen. Answers {"step": "pin" | "none"} or {"paired": true}. The bridge is
+    on this computer only; Setup sends its own pairing key."""
+    ip, kind = home_ip(body), str(body.get("kind") or "")
+    if kind not in PIN_KINDS:
+        raise TvError("That TV does not ask for a PIN.", "bad_kind")
+    cfg = hconfig.load()
+    state = hconfig.read_bridge_state()
+    if state["external"]:
+        raise TvError("A bridge that is not the helper's runs on this computer, so the helper's own TVs are not served. Stop that bridge, "
+                      "then open Couch TV Setup again.", "bridge_not_ours")
+    port = state["port"] or cfg["port"]
+    tv_id = hconfig.bridge_tv_id(_known(), cfg, ip)
+    if not tv_id:
+        raise TvError("Set up the helper for this TV first.", "no_helper_tv")
+    payload = {}
+    pin = body.get("pin")
+    if pin is not None:
+        pin = str(pin).strip()
+        if not re.fullmatch(r"[0-9]{3,8}", pin):
+            raise TvError("Type the digits the TV shows.", "bad_pin")
+        payload["pin"] = pin
+    req = urllib.request.Request(f"http://127.0.0.1:{port}/api/{kind}/pair?tv={urllib.parse.quote(tv_id)}",
+                                 data=json.dumps(payload).encode(), method="POST",
+                                 headers={"Content-Type": "application/json", "Authorization": "Bearer " + (cfg.get("pairing_key") or "")})
+    try:
+        with urllib.request.urlopen(req, timeout=15) as r:
+            out = json.loads(r.read(20000).decode("utf-8", "replace") or "{}")
+    except urllib.error.HTTPError as e:
+        try:
+            said = json.loads(e.read(5000).decode("utf-8", "replace"))
+        except Exception:
+            said = {}
+        raw = str(said.get("error") or said.get("message") or "").lower()
+        if "unknown tv" in raw or e.code in (404, 502, 503):
+            raise TvError("The helper is still starting. Try again in a moment.", "helper_starting") from None     # it reads its TVs at start
+        if "pin" in raw and ("digit" in raw or "4" in raw):
+            raise TvError("Type the digits the TV shows.", "bad_pin") from None
+        raise TvError("The TV did not take that. Look at the PIN on the TV and type it again.", "pair_refused") from None
+    except Exception:
+        raise TvError("The helper is still starting. Try again in a moment.", "helper_starting") from None
+    if out.get("paired"):
+        return {"paired": True}
+    return {"step": out.get("step") or "pin"}
+
+
+def _apply_wake(tv, allow_helper=False):
+    """The Keep this computer on tick, applied: this TV is added to the helper's watch list and the helper is turned on (with start
+    with the computer on). Used by the tick on every screen and by the end of setup itself (autostart.wake_default), so the helper
+    watches this TV without anyone pressing Done. A person who turned the helper off is left alone unless they tick it again."""
+    if hconfig.load()["declined"]:
+        if allow_helper is not True:
+            return {"on": False, "declined": True}      # the person turned the helper off: only an explicit tick turns it back on
+        hconfig.turn_on(False)
+    hconfig.add_wake_tv(_wake_entry(tv))
+    before = hconfig.load()
+    had = before["mode"] == "helper" and before["autostart"]
+    out = _auto_helper(by_wake=True)
+    if not had and hconfig.load()["autostart"]:
+        cfg = hconfig.load()
+        cfg["wake_autostart"] = True            # this tick made the start up item: unticking, Undo and Remove take it away
+        hconfig.save(cfg)
+    # the helper may already be running from before: it takes the new TV from helper.json on its next half minute
+    return {"on": True, "helper": out}
+
+
+def _wake_release():
+    """The last TV the helper opens Couch TV on is gone (unticked, or Undo): take away the start up item the tick made, unless
+    the helper is wanted for something else (a Samsung, LG or Roku TV, or the person turned start with the computer on themselves)."""
+    try:
+        cfg = hconfig.load()
+        if cfg["wake_tvs"] or cfg["tvs"] or not cfg.get("wake_autostart"):
+            return False
+        hautostart.disable()                    # ~/Library/LaunchAgents/app.couchtv.helper.plist on a Mac, the same on other systems
+        cfg["autostart"], cfg["mode"], cfg["wake_autostart"] = False, "once", False
+        hconfig.save(cfg)
+        # the running helper (and its bridge child) sees mode "once" with no TV left on its next look and quits
+        return True
+    except Exception:
+        return False
+
+
+def _wake_entry(tv):
+    """What the helper needs to find this TV again: the address, the way in, and how it is known by name."""
+    k = _known().get(S.ip) or {}
+    entry = {"ip": S.ip, "route": S.route, "port": getattr(tv, "port", 5555), "name": k.get("room") or k.get("name") or "TV",
+             "key": S.tv_key or k.get("key"), "sid": k.get("sid"), "heard": k.get("heard")}
+    try:                                       # set up with the Home button watch: the helper puts it back if Android drops it
+        if steps.WATCH.split("/")[0] in steps._packages(tv) and re.search(r"app\.couchtv\.launcher/[A-Za-z0-9_.]*FireWatch",
+                                                                         tv.shell("settings get secure enabled_accessibility_services") or ""):
+            entry["watch"] = True
+    except Exception:
+        pass
+    return entry
+
+
+def _wake_on(tv):
+    """Is this TV already one the helper opens Couch TV on?"""
+    try:
+        return any(t["ip"] == S.ip or (S.tv_key and t.get("key") == S.tv_key) for t in hconfig.load()["wake_tvs"])
+    except Exception:
+        return False
+
+
+def _helper_has_other_need():
+    """Something besides the Keep this computer on tick wants the helper running: the start up item is no longer the tick's alone."""
+    try:
+        cfg = hconfig.load()
+        if cfg.get("wake_autostart"):
+            cfg["wake_autostart"] = False
+            hconfig.save(cfg)
+    except Exception:
+        pass
+
+
+def _auto_helper(by_wake=False):
     """Turns the helper on by itself, with start with the computer on, so nobody has to hunt for it. Called only after a TV is linked,
     when Connect everything is pressed, or when the website's connect or send-now finds only this window running: never before.
     Not when the person turned it off themselves. From a temporary copy (Downloads) the helper still starts for this session and
     the answer carries the one line about moving the app (the login item needs the move). Never raises."""
     try:
+        if not by_wake:
+            _helper_has_other_need()          # a linked TV's designs, Connect everything, the website's send now
         cfg = hconfig.load()
         if cfg["declined"]:
             return {"on": False, "declined": True}
         if cfg["mode"] == "helper" and cfg["autostart"] and hsingle.running():
             return {"on": True, "already": True}
         keep = (S.intent, S.smart_kind)      # a link waiting for the page is not lost
-        out = helper_api("on", {"autostart": True})
+        out = helper_api("on", {"autostart": True, "by": "wake"} if by_wake else {"autostart": True})
         S.intent, S.smart_kind = keep
         return {"on": out.get("mode") == "helper", "autostart": out.get("autostart"), "move_first": out.get("move_first")}
     except Exception:
@@ -576,6 +722,14 @@ def api(method, path, body):
         return {"ok": True}
     if path == "/api/job":
         return S.job
+    if path == "/api/known-tvs":
+        # The TVs this computer has set up before, with no network scan: Take Couch TV off a TV offers these first.
+        out = []
+        for ip, k in _known().items():
+            if isinstance(k, dict) and finder.is_home_address(str(ip)):
+                name = re.sub(r"[\x00-\x1f\x7f<>]", "", str(k.get("room") or k.get("name") or "TV"))[:40] or "TV"
+                out.append({"ip": str(ip), "name": name})
+        return {"tvs": out}
     if path == "/api/scan":
         def scan(p):
             fake = os.environ.get("COUCHTV_SETUP_FAKE_SCAN")
@@ -753,7 +907,7 @@ def api(method, path, body):
                 # no answer at all: a TV asleep in standby (or gone to a new address), not a switch left off
                 raise TvError(errors.ASLEEP, "timeout", errors.detail(r))
             if r:
-                raise TvError("The TV is not letting computers in yet. Check USB debugging (on Fire TV: ADB debugging) "
+                raise TvError("The TV is not letting computers in. Check USB debugging (on Fire TV: ADB debugging) "
                               "is switched on, as in the steps, then try again.", "closed", errors.detail(r),
                               fix=steps.next_fix(kind, ip in _known(), tried, closed=True))
             try:
@@ -784,8 +938,12 @@ def api(method, path, body):
         weather = body.get("weather") if isinstance(body.get("weather"), dict) else None
         ambient_off = bool(body.get("ambient_off", False))   # off unless asked (the Tidy up step owns this switch)
         ontv_off = bool(body.get("ontv_home_off", True))
+        restart_test = body.get("restart_test") is True      # asked in the plan screen, off unless ticked
+        sleep_test = body.get("sleep_test") is not False     # asked in the plan screen, ticked unless the person unticked it
 
         def setup(progress):
+            from . import autostart
+            autostart.wake_if_asleep(tv, to_home=False)    # a TV in standby (still answering ADB) is woken before anything else
             if not ontv_off and steps.ontv_home(tv)["takes_home"]:
                 r = steps.make_home(tv, "", ontv_home_switch_off=False)
                 r["apk"] = {"version": "none", "sha256": "", "checked": "nothing installed"}
@@ -810,6 +968,25 @@ def api(method, path, body):
                 raise
             r["apk"] = {k: apk[k] for k in ("version", "sha256", "checked")}
             if r.get("front"):
+                from . import autostart       # the real test: a sleep and wake, with the repair if Couch TV did not come back
+                progress(0.985, "Testing a sleep and wake")
+                r.setdefault("autostart", {})["test"] = autostart.test_and_repair(tv, agree=sleep_test)
+                if restart_test:
+                    progress(0.99, "Testing a full restart")
+                    r["autostart"]["restart"] = autostart.restart_test(tv, True)
+                r["autostart"]["wake_default"] = autostart.wake_default(tv, r["autostart"]["test"], r["autostart"].get("restart"))
+                r["autostart"]["helper_declined"] = bool(hconfig.load()["declined"])
+                r["autostart"]["unticked"] = hconfig.was_unticked(S.tv_key, S.ip)      # the person's own choice for this TV, kept
+                if (r["autostart"]["wake_default"] and not r["autostart"]["helper_declined"] and not _wake_on(tv)
+                        and not r["autostart"]["unticked"]):
+                    # Switch-on by the Helper is part of setup (4 Dec 2026): applied here, not when someone presses Done
+                    try:
+                        said = _apply_wake(tv)
+                        r["autostart"]["move_first"] = ((said or {}).get("helper") or {}).get("move_first")    # run from Downloads: no start-up item yet
+                    except Exception:
+                        pass
+                r["autostart"]["wake_on"] = _wake_on(tv)
+            if r.get("front"):
                 progress(0.99, "Measuring how smoothly this TV draws Couch TV")
                 try:
                     S.profile = dict(S.profile or {}, speed=health.speed_test(tv), couchtv=apk.get("version"))
@@ -827,6 +1004,10 @@ def api(method, path, body):
                 r["account_error"] = S.account_error
             return r
         return run_job("setup", setup)
+    if path == "/api/power/open":
+        # the One thing to do on the TV screen: open the closest settings screen (autostart.open_power_screen); Couch TV must be in front
+        from . import autostart
+        return autostart.open_power_screen(need_tv())
     if path == "/api/check":
         tv = need_tv()
         return run_job("check", lambda p: steps.check_home(tv))
@@ -852,10 +1033,10 @@ def api(method, path, body):
                 said = None
             if said:
                 raise TvError(str(said)[:200], "remote_locked" if e.code == 429 else "remote_said") from e
-            raise TvError("The phone remote app on the TV is not answering yet. Open Couch TV on the TV once, then try again.",
+            raise TvError("The phone remote app on the TV is not answering. Open Couch TV on the TV once, then try again.",
                           "remote_down") from e
         except Exception as e:
-            raise TvError("The phone remote app on the TV is not answering yet. Open Couch TV on the TV once, then try again.",
+            raise TvError("The phone remote app on the TV is not answering. Open Couch TV on the TV once, then try again.",
                           "remote_down") from e
     if path == "/api/debug-off":
         tv = need_tv()
@@ -866,7 +1047,22 @@ def api(method, path, body):
         return steps.undo_plan(need_tv())
     if path == "/api/undo":
         tv = need_tv()
-        return run_job("undo", lambda p: steps.undo(tv, p))
+        ip, key = S.ip, S.tv_key
+
+        def undo_job(p):
+            try:
+                hconfig.remove_wake_tv(ip=ip, key=key)   # first: the helper stops looking after this TV, so it cannot answer a Fix it for me while Undo runs
+            except Exception:
+                pass
+            try:
+                return steps.undo(tv, p)
+            finally:
+                try:
+                    hconfig.remove_wake_tv(ip=ip, key=key)   # the helper stops opening Couch TV on this TV, even if an uninstall failed
+                except Exception:
+                    pass
+                _wake_release()
+        return run_job("undo", undo_job)
     if path == "/api/connect/scan":
         return run_job("connect-scan", _connect_scan)
     if path == "/api/connect/run":
@@ -941,7 +1137,7 @@ def _update_tv(tv, progress):
 
 def _connect_everything():
     """Connect everything for /v1/connect: connected only when something is truly connected and nothing waits for the person;
-    only speakers found is "found" (Couch TV cannot play to them yet); nothing found is an error."""
+    only speakers found is "found" (they play through Home Assistant); nothing found is an error."""
     found = connectall.scan()
     S.connect_things = {t["kind"]: t for t in found}
     waiting, got, seen = [], 0, 0
@@ -961,7 +1157,7 @@ def _connect_everything():
         return {"state": "connected"}
     if seen:
         return {"state": "found"}
-    raise direct.Said("error", "Nothing found on your Wi-Fi yet.")
+    raise direct.Said("error", "Nothing found on your Wi-Fi.")
 
 
 def _direct_connect(kind, tv):
@@ -997,6 +1193,8 @@ def smart_api(name, body):
     if name == "ha-token":
         base, token = body.get("base"), body.get("token")
         return run_job("smart-ha", lambda p: smarthome.ha_use(base, token))
+    if name == "ha-trust-new":
+        return {"ok": smarthome.forget_tls_pin(body.get("base"))}
     if name == "hue":
         addr = body.get("address")
         return run_job("smart-hue", lambda p: smarthome.hue_pair(addr))

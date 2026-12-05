@@ -27,7 +27,7 @@
 //   amount=1..5         home.glass_amount, how clear the glass is (1 frosted, 3 the default, 5 very clear)
 //   clockstyle=liquid   home.clock_style: the Night clock as liquid glass
 //   unit=f              home.wx_unit: temperatures in Fahrenheit
-//   wxfx=1              home.ambient_weather: rain, snow and fog over the scenes (off unless set)
+//   wxfx=1              home.ambient_weather: rain, snow and fog over the scenes (off unless set); wxfx=snow or wxfx=rain shows that effect all the time
 //   sungrade=1          home.ambient_sun_grade: the sun's colour over the scenes (off unless set)
 //                       (also ?test_wx=<WMO code, 63 rain, 73 snow, 45 fog, 95 storm> and ?test_alt=<sun height, degrees>)
 //   idle=<seconds|off>   home.idle_photo_seconds: hide the rows after 5, 10, 15, 30 or 60 seconds
@@ -157,7 +157,7 @@
   if (arg("amount")) cfg.home.glass_amount = parseInt(arg("amount"), 10);
   if (arg("clockstyle")) cfg.home.clock_style = arg("clockstyle");
   if (arg("digits")) cfg.home.digits = arg("digits");
-  if (arg("wxfx")) cfg.home.ambient_weather = arg("wxfx") !== "off";
+  if (arg("wxfx")) cfg.home.ambient_weather = arg("wxfx") === "snow" || arg("wxfx") === "rain" ? arg("wxfx") : arg("wxfx") !== "off";
   if (arg("sungrade")) cfg.home.ambient_sun_grade = arg("sungrade") !== "off";
   if (arg("unit")) cfg.home.wx_unit = arg("unit");   // home.wx_unit: c or f (#56)
   if (arg("video")) cfg.home.video_url = arg("video");
@@ -213,7 +213,7 @@
       up.self = true; up.help_url = "https://couchtv.joshuaseage.com/help/update-couch-tv/";
       if (!self) up.manual = true;
       up.code = "8180170";
-      up.how = "Couch TV cannot install an update by itself on this TV right now. Put the new version on the same way as before, over this one. Your settings stay.";
+      up.how = "Put the new version on the same way as before, over this one. Your settings stay.";
       // the real app's eight steps (UpdateRules.kt), so a preview shows how long the page really is
       up.steps = [
         "Press Home, then open Downloader from your apps. Not there? Find Downloader by AFTVnews in the TV's app store and install it first.",

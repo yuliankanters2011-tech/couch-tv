@@ -20,7 +20,7 @@ sys.path.insert(0, os.path.dirname(HERE))
 sys.path.insert(0, HERE)
 os.environ.setdefault("COUCHTV_SETUP_HOME", tempfile.mkdtemp())
 
-from couchtv_setup import connectall, health, homeinfo, server, steps  # noqa: E402
+from couchtv_setup import autostart, connectall, health, homeinfo, server, steps  # noqa: E402
 from faketv import FakeTv  # noqa: E402
 
 LINK = "L" * 40
@@ -52,7 +52,7 @@ THREE = [row("192.0.2.21", "Lounge TV 2", "ready", "AI PONT"), row("192.0.2.22",
 
 
 class Harness:
-    def __init__(self, rows=None, stub=None, kind="google", slow=0.0, features=None, partial=0.0, known=None, installed=(), found=None, latest="v0.13.15"):
+    def __init__(self, rows=None, stub=None, kind="google", slow=0.0, features=None, partial=0.0, known=None, installed=(), found=None, latest="v0.13.15", power_manual=False):
         self.found = list(FOUND) if found is None else found   # what the Connect everything scan finds (fake)
         self.latest = latest                                   # the newest release's tag (fake), or None for offline
         self.installed = installed     # packages the pretend TV already has (an earlier Couch TV)
@@ -63,6 +63,8 @@ class Harness:
         self.kind = kind
         self.slow = slow               # seconds the "download" takes, so the progress screen can be seen
         self.features = features
+        self.power_opened = []             # one entry each time Setup opened the TV's power screen
+        self.power_manual = power_manual   # True: the Power on step is one to do by hand (its own screen). Off, it is already Home screen.
         self.patches = []
         self.tvs = []
         self.scans = 0
@@ -136,6 +138,11 @@ class Harness:
             mock.patch.object(server, "_start_helper", lambda: False),
             mock.patch.object(server.hautostart, "enable", lambda *a, **k: None),     # the helper turns itself on after a link: never a real login item
             mock.patch.object(server.hautostart, "disable", lambda *a, **k: None),
+            mock.patch.object(autostart, "power_on", lambda tv, fire=None: (
+                {"status": "manual", "words": "On the TV: Settings, System, Power and energy, Power on behaviour, then choose Home screen."}
+                if h.power_manual else {"status": "already", "words": "The TV's Power on behaviour is already Home screen."})),
+            mock.patch.object(autostart, "open_power_screen", lambda tv: (h.power_opened.append(1) or
+                {"opened": True, "screen": "power", "words": autostart.SHORT_POWER, "again": autostart.OPEN_AGAIN})),
         ]
         if self.features is not None:
             self.patches.append(mock.patch.object(server, "FEATURES", self.features))

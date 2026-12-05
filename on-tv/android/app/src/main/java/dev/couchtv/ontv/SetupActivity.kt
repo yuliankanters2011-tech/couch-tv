@@ -123,6 +123,7 @@ class SetupActivity : Activity() {
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
         App.startService(this)
+        runCatching { WakeReturn.noteStart(this, intent) }   // the exported launcher activity: a hand open is told apart from our own and the Helper's
         // Back from "Update to ..." (Update.kt): the shell line on the TV opens this screen once the new
         // version is on, because the home screen is not exported. The home was on screen, so it goes back there.
         if (backFromUpdate(intent)) { finish(); return }
@@ -135,6 +136,7 @@ class SetupActivity : Activity() {
             override fun keys() { keyIndex = firstKeyStep(); show(SetupSteps.Screen.KEYS) }
             override fun undo() { show(SetupSteps.Screen.UNDO_CONFIRM) }
             // Play: the Home button watch disclosure first (DisclosureActivity); other builds: Android's settings
+            override fun wake() { WakeReturn.setEnabled(this@SetupActivity, !WakeReturn.enabled(this@SetupActivity)); refresh() }
             override fun accessibility() { DisclosureActivity.openAccessibility(this@SetupActivity) }
         })
         settings.helpQr.setImageBitmap(SettingsScreen.helpQr())
@@ -203,7 +205,20 @@ class SetupActivity : Activity() {
         return screens.step(1, SetupWords.HOME_TITLE, SetupWords.homeStepLine(k, declined, explainReason()), SetupWords.homeStepButton(k), { homeStepPressed() },
             second = second, secondKind = if (k == SetupSteps.HomeStep.EXPLAIN) SetupLook.Kind.LINK else SetupLook.Kind.GHOST,
             onSecond = { if (shownStep == SetupSteps.HomeStep.EXPLAIN) show(SetupSteps.Screen.HOME_HELP) else show(SetupSteps.Screen.OPEN_STEP) },
+            extra = wakeLines(),
+            side = if (WakeRules.showsGetSetup(WakeRules.switchOnLine(WakeReturn.means(this), HomeRole.googleTv(this), WakeReturn.enabled(this)))) screens.getSetupSide() else null,
             settings = { show(SetupSteps.Screen.SETTINGS) })
+    }
+
+    /** "When you switch the TV on" (what this TV will really do) and the Home button watch step (WakeRules). */
+    private fun wakeLines(): android.view.View {
+        val m = WakeReturn.means(this)
+        val col = android.widget.LinearLayout(this).apply { orientation = android.widget.LinearLayout.VERTICAL }
+        val look = SetupLook(this)
+        fun add(t: String) = col.addView(look.line(t, 20f), android.widget.LinearLayout.LayoutParams(-1, -2).apply { topMargin = look.px(14) })
+        add(WakeRules.switchOnLine(m, HomeRole.googleTv(this), WakeReturn.enabled(this)))
+        WakeRules.watchStepLine(m)?.let { add(it) }
+        return col
     }
 
     private fun homeStepPressed() {
@@ -219,7 +234,7 @@ class SetupActivity : Activity() {
     private fun openTheHome() {
         Store.putStr(SetupSteps.DONE_KEY, "1")
         if (screen == SetupSteps.Screen.OPEN_STEP) show(SetupSteps.Screen.READY)
-        startActivity(Intent(this, HomeActivity::class.java))
+        startActivity(Intent(this, HomeActivity::class.java).putExtra(WakeRules.EXTRA_OWN_OPEN, true))
     }
 
     // ------------------------------------------------------------------------------------------- the key walk-through
@@ -341,7 +356,7 @@ class SetupActivity : Activity() {
                     // the home was cleared from above this screen: open it again, and keep this screen under it
                     SetupSteps.SettingsBack.REOPEN_HOME -> {
                         show(backTo)
-                        if (runCatching { startActivity(Intent(this, HomeActivity::class.java)) }.isFailure) finish()
+                        if (runCatching { startActivity(Intent(this, HomeActivity::class.java).putExtra(WakeRules.EXTRA_OWN_OPEN, true)) }.isFailure) finish()
                     }
                 }
             }
@@ -431,6 +446,7 @@ class SetupActivity : Activity() {
     }
     override fun onNewIntent(i: Intent) {
         super.onNewIntent(i)
+        runCatching { WakeReturn.noteStart(this, i) }
         if (backFromUpdate(i)) return
         if (i.getBooleanExtra("pin", false)) show(SetupSteps.Screen.SETTINGS, SetupSettings.Item.PHONE)
         else if (i.getBooleanExtra(PHONE_REMOTE, false)) { fromHome = true; show(SetupSteps.Screen.SETTINGS, SetupSettings.Item.PHONE) }
@@ -441,7 +457,7 @@ class SetupActivity : Activity() {
     private fun backFromUpdate(i: Intent?): Boolean {
         if (i?.getBooleanExtra("updated", false) != true) return false
         i.removeExtra("updated")
-        startActivity(Intent(this, HomeActivity::class.java))
+        startActivity(Intent(this, HomeActivity::class.java).putExtra(WakeRules.EXTRA_OWN_OPEN, true))
         return true
     }
 
@@ -524,6 +540,7 @@ class SetupActivity : Activity() {
         settings.setPhones(Auth.phoneCount())
         val fireBlocked = FireHome.isFireTv && (Adb.lastError ?: "").contains(Adb.FIRE_BLOCKED)
         settings.setStrip(SetupSettings.keyStrip(Adb.connected, fireBlocked))
+        settings.setWake(WakeReturn.enabled(this), WakeReturn.available(), WakeRules.switchOnLine(WakeReturn.means(this), HomeRole.googleTv(this), WakeReturn.enabled(this)))
         settings.setWatchLine(SetupSettings.showWatchLine(Variant.hasWatch,
             HomeKeyRules.watching(WatchService.connected, FireHome.isFireTv, android.os.Build.VERSION.SDK_INT, FireHome.usageAllowed)))
     }

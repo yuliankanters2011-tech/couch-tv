@@ -574,6 +574,9 @@
     put(out, "opts", sanWOpts(kind, src.opts));
     if (inStack) return true;
     put(out, "start", SAN.b(src.start)); put(out, "pinned", SAN.b(src.pinned));
+    // on_home: the widget sits on the usual home (its clock, Keep watching and dock stay) instead of
+    // making the design a widget home; it is to look at, the remote keeps to the home (widget mode below)
+    put(out, "on_home", SAN.b(src.on_home));
     if (kind === "stack") {
       // a smart stack: up to 10 widgets taking turns in one place (never a stack in a stack)
       out.items = SAN.list(src.items, 10, function (it) { var o = {}; return sanWidget(obj(it), o, true) ? o : undefined; }) || [];
@@ -630,7 +633,7 @@
     return out;
   }
   var HOME_PICK = { glass: ["on", "lite", "off"], clock_style: ["frosted", "liquid"], digits: ["latin", "arab"], dock: ["classic", "mac"], clock: ["12h", "24h"] };
-  var HOME_BOOL = ["glass_icons", "ambient_weather", "ambient_sun_grade", "moving_tiles", "lighter", "keep_watching", "now_playing", "waveform"];
+  var HOME_BOOL = ["glass_icons", "ambient_sun_grade", "moving_tiles", "lighter", "keep_watching", "now_playing", "waveform"];
   function sanitize(raw) {
     NOTES = [];
     raw = obj(raw);
@@ -642,6 +645,8 @@
     put(h, "dock_size", SAN.n(hm.dock_size, 1, 10, true));
     Object.keys(HOME_PICK).forEach(function (k) { put(h, k, SAN.pick(hm[k], HOME_PICK[k])); });
     HOME_BOOL.forEach(function (k) { put(h, k, SAN.b(hm[k])); });
+    // rain and snow: true follows the real weather, "snow" or "rain" shows that effect all the time, false is off (older designs only have true and false)
+    put(h, "ambient_weather", hm.ambient_weather === "snow" || hm.ambient_weather === "rain" ? hm.ambient_weather : SAN.b(hm.ambient_weather));
     if (Object.keys(h).length) out.home = h;
     var el = obj(raw.elements), e = {};
     ["clock", "date", "weather", "people", "quick", "keep_watching", "dock"].forEach(function (k) {
@@ -965,14 +970,14 @@
     // screen: past that it goes behind the home, so the apps stay on top
     var cover = 0;
     objs.forEach(function (o) {
-      if (o.type === "widget" || o.layer === "back" || o.hidden || (o.type === "shape" && (o.variant === "line" || o.variant === "outline"))) return;   // widgets are the home itself (widget mode)
+      if ((o.type === "widget" && !o.on_home) || o.layer === "back" || o.hidden || (o.type === "shape" && (o.variant === "line" || o.variant === "outline"))) return;   // widgets are the home itself (widget mode); one on the home counts like a card
       cover += areaOf(o);
       if (cover > LIMIT.cover * SCREEN) { o.layer = "back"; note("Big things were moved behind the home so the apps stay on top."); }
     });
     // and cards, words and widgets together, in front or behind, at most 60%: past that they are left out
     var all = 0;
     d.objects = objs.filter(function (o) {
-      if (o.hidden || o.type === "shape" || o.type === "widget") return true;
+      if (o.hidden || o.type === "shape" || (o.type === "widget" && !o.on_home)) return true;
       all += areaOf(o);
       if (all > LIMIT.coverAll * SCREEN) { note("Cards and words covering most of the screen were left out, so the home can be seen."); return false; }
       return true;
@@ -1112,6 +1117,16 @@
       var e = obj(E[key]), m = place(e), sel = H + " " + PARTS[key].sel;
       if (key === "keep_watching" && e.auto_y) m.y += e.auto_y;
       if (moved(m)) out.push(sel + "{transform:" + tf(m) + ";transform-origin:" + PARTS[key].origin + "}");
+      // the scale shrinks the row's width too, so a smaller Keep watching stopped far short of the
+      // right edge: widen it by the same amount, so it still runs to the usual right margin
+      if (key === "keep_watching" && !e.compact && (m.s !== 1 || m.x !== 0)) {
+        var kwW = function (inset) { return "{right:auto;width:calc((100vw - " + inset + " - " + vw(m.x) + ") / " + m.s + ")}"; };
+        // only where the row keeps the standard left and right: the music card layouts, the loop look and
+        // right to left languages place it themselves (app.css), and this width would push it off the screen
+        var std = ":not(.spotify-row):not(.spotify-align-center):not(.spotify-align-dock-center):not(.theme-loop):not([dir=rtl])";
+        out.push(H + ".theme-night" + std + " " + PARTS[key].sel + kwW("2 * var(--safe-x)"));
+        out.push(H + ":not(.theme-night)" + std + " " + PARTS[key].sel + kwW("var(--safe-x)"));
+      }
       out.push(common(sel, e));
     });
     out.push(textRules(H + " #date", obj(E.date)));
@@ -1854,8 +1869,9 @@
       while (layers[side].firstChild) layers[side].removeChild(layers[side].firstChild);
       nodes.forEach(function (n) { layers[side].appendChild(n); });
     });
-    // widget mode: a design with widgets is the home; the home's own parts step aside (widgets.css)
-    var wm = objs.some(function (o) { o = obj(o); return o.type === "widget" && o.hidden !== true; });
+    // widget mode: a design with widgets is the home; the home's own parts step aside (widgets.css).
+    // A widget marked on_home leaves the home as it is.
+    var wm = objs.some(function (o) { o = obj(o); return o.type === "widget" && o.hidden !== true && o.on_home !== true; });
     if (wm !== ROOT.classList.contains("cd-wmode")) { ROOT.classList.toggle("cd-wmode", wm); if (hooks.apps) hooks.apps(); }
     NAV.refresh();
     pollRooms(objs);

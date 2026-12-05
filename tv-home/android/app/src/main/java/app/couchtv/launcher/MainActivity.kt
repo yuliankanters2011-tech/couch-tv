@@ -122,6 +122,7 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         shown = java.lang.ref.WeakReference(this)
+        runCatching { WakeReturn.noteStart(this, intent) }   // a start the person made (Home, a launcher, am start) is told apart from our own reopen
         CrashGuard.install(this)
         restoreTimeout()   // a press left the screen timeout short: put it back
         // apply.sh starting the home on purpose (new settings) is always a fresh try.
@@ -217,6 +218,7 @@ class MainActivity : Activity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        runCatching { WakeReturn.noteStart(this, intent) }
         startOf(intent, null)?.let { (i, act) ->
             if (act == StartRules.Do.TAKE) take(i, starting = false) else if (act == StartRules.Do.ASK) ask(i)
             return
@@ -240,6 +242,7 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         resumed = true
+        WakeReturn.oursResumed(this)
         WakeMask.homeChanged()
         // the page's timers and script were paused while another app or the screensaver was in front
         web?.resumeTimers(); web?.onResume()
@@ -286,6 +289,7 @@ class MainActivity : Activity() {
     override fun onPause() {
         super.onPause()
         resumed = false
+        WakeReturn.oursPaused(this)
         wakeFrame = null
         try {
             val lp = window.attributes
@@ -966,6 +970,28 @@ class MainActivity : Activity() {
         @JavascriptInterface
         fun homeState(): String = HomeRole.state(this@MainActivity)
 
+        /** Step 1's plain "When you switch the TV on" line (WakeRules.switchOnLine): what this TV will really do. */
+        @JavascriptInterface
+        fun switchOnLine(): String = try {
+            val google = runCatching { packageManager.getPackageInfo(WakeRules.GOOGLE_TV_HOME, 0); true }.getOrDefault(false)
+            WakeRules.switchOnLine(WakeReturn.means(this@MainActivity), google, WakeReturn.enabled(this@MainActivity))
+        } catch (e: Exception) { "" }
+
+        /** Home settings, Open Couch TV when the TV comes on (WakeReturn): is it on? */
+        @JavascriptInterface
+        fun wakeOn(): Boolean = WakeReturn.enabled(this@MainActivity)
+
+        /** Home settings, This TV, Running: is a computer with Couch TV Setup looking after this TV right now (couchtv_helper_seen is fresh) and the TV's own switch On? With the switch Off nothing opens Couch TV, so the row must not say it does. */
+        @JavascriptInterface
+        fun helperSeen(): Boolean = runCatching { WakeReturn.helperFresh(this@MainActivity) && WakeReturn.enabled(this@MainActivity) }.getOrDefault(false)
+
+        @JavascriptInterface
+        fun setWakeOn(on: Boolean): Boolean {
+            WakeReturn.setEnabled(this@MainActivity, on)
+            if (on) runCatching { FireWatch.clearDeclined(this@MainActivity) }   // asked for again: the watch is wanted again (row 24)
+            return on
+        }
+
         /** Asks Android to make couch-tv the home (its own chooser). False when this TV has none. */
         @JavascriptInterface
         fun requestHome(): Boolean {
@@ -1495,10 +1521,19 @@ class MainActivity : Activity() {
         val open = Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/*")
             .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
             .putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("image/jpeg", "image/png", "image/webp"))
-        if (packageManager.resolveActivity(open, 0) != null) return open
         val get = Intent(Intent.ACTION_GET_CONTENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/*")
             .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
-        return if (packageManager.resolveActivity(get, 0) != null) get else null
+        return withRealPicker(open) ?: withRealPicker(get)
+    }
+
+    /** The intent, if something other than a placeholder answers it (#382). With a placeholder beside one real
+     *  picker, that picker is named, so Android does not ask which of the two to use. */
+    private fun withRealPicker(i: Intent): Intent? {
+        val all = packageManager.queryIntentActivities(i, 0).map { it.activityInfo }
+        val real = all.filterNot { isPlaceholderPicker(it.packageName) }
+        if (real.isEmpty()) return null
+        if (real.size == 1 && all.size > 1) i.setClassName(real[0].packageName, real[0].name)
+        return i
     }
 
     private val photoDir get() = java.io.File(filesDir, "photos").apply { mkdirs() }

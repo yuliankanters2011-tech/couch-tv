@@ -89,6 +89,41 @@ class Page(unittest.TestCase):
         pg.click("#tidy-skip")
         uh.reach_done(pg, timeout=30000)
 
+    def test_power_on_is_its_own_screen_after_tidy_and_the_sleep_test_is_asked_first(self):
+        pg = self.open(uh.Harness(power_manual=True))
+        self.to_plan(pg)
+        self.assertTrue(pg.is_checked("#sleep-test"))
+        self.assertIn("turn off and on for a moment", pg.inner_text("section[data-step=plan]"))
+        pg.click("#plan-details > summary")
+        shown = pg.inner_text("#plan-details").lower()
+        for part in ("display over other apps", "home button watch", "power on setting", "sleep and wake", "keep this computer on"):
+            self.assertIn(part, shown)
+        pg.click("#setup-go")
+        pg.wait_for_selector('section[data-step="tidy"]:not([hidden])', timeout=30000)
+        pg.click("#tidy-skip")
+        pg.wait_for_selector('section[data-step="poweron"]:not([hidden])', timeout=30000)
+        self.assertIn("Power on behaviour", pg.inner_text("#power-words"))
+        self.assertNotIn("Power on behaviour", pg.inner_text("#done-autostart"))
+        pg.click("#power-go")
+        uh.reach_done(pg, timeout=30000)
+
+    def test_power_screen_opens_on_the_tv_with_one_short_line_and_can_open_again(self):
+        h = uh.Harness(power_manual=True)
+        pg = self.open(h)
+        self.to_plan(pg)
+        pg.click("#setup-go")
+        pg.wait_for_selector('section[data-step="tidy"]:not([hidden])', timeout=30000)
+        pg.click("#tidy-skip")
+        pg.wait_for_selector('section[data-step="poweron"]:not([hidden])', timeout=30000)
+        pg.wait_for_function("document.getElementById('power-words').textContent.indexOf('then press Back') > 0", timeout=10000)
+        self.assertEqual(len(h.power_opened), 1)
+        self.assertIn("Home screen", pg.inner_text("#power-words"))
+        pg.click("#power-again")
+        pg.wait_for_timeout(400)
+        self.assertEqual(len(h.power_opened), 2)
+        pg.click("#power-go")
+        uh.reach_done(pg, timeout=30000)
+
     def no_sideways_scroll(self, pg, label):
         over = pg.evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth")
         self.assertLessEqual(over, 0, f"{label}: the page scrolls sideways by {over}px")
@@ -580,7 +615,7 @@ class Page(unittest.TestCase):
         pg.click("#setup-start")
         pg.wait_for_selector("#find-help:not([hidden])")
         self.assertEqual(pg.locator("#found .tvc").count(), 0)
-        self.assertIn("No TV found yet.", visible_text(pg))
+        self.assertIn("No TV found.", visible_text(pg))
         pg.click("#nohere-go")
         pg.wait_for_selector('section[data-step="nohere"]:not([hidden])')
         self.assertTrue(pg.is_visible("#ip"))
@@ -623,18 +658,20 @@ class Page(unittest.TestCase):
 
     def test_a_tv_that_needs_the_helper_keeps_its_action(self):
         rows = [uh.row("192.0.2.61", "Den TV", "other", other="Tizen", android=False),
-                uh.row("192.0.2.62", "Other TV", "other", other="VIDAA", android=False)]
+                uh.row("192.0.2.62", "Other TV", "other", other="VIDAA", android=False),
+                uh.row("192.0.2.63", "Odd TV", "other", other="Somethingelse", android=False)]
         pg = self.open(uh.Harness(rows=rows))
         pg.click("#setup-start")
         pg.wait_for_selector("#found .tvc")
         self.assertIn("Needs the Helper", pg.locator("#found .tvc").nth(0).inner_text())
-        pg.get_by_role("button", name="Set up the helper").click()
+        pg.get_by_role("button", name="Set up the helper").first.click()
         self.assertEqual(step(pg), "helper-tv")
         self.assertIn("Your Samsung TV needs the helper.", pg.inner_text("#helper-tv-title"))
         pg.click("#back")
         self.assertEqual(step(pg), "find")
-        self.assertIn("Found. Can't install from here yet", pg.locator("#found .tvc").nth(1).inner_text())
-        self.assertEqual(pg.locator("#found .tvc").nth(1).get_by_role("link", name="Open the guide").count(), 1)
+        self.assertIn("Needs the Helper", pg.locator("#found .tvc").nth(1).inner_text())      # VIDAA now has the helper too
+        self.assertEqual(pg.locator("#found .tvc").nth(1).get_by_role("button", name="Set up the helper").count(), 1)
+        self.assertEqual(pg.locator("#found .tvc").nth(2).get_by_role("link", name="Open the guide").count(), 1)
 
     def test_the_address_box_is_on_the_help_page(self):
         pg = self.open(uh.Harness(rows=[]))
