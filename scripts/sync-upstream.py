@@ -73,8 +73,26 @@ def say(msg):
     print(f"sync: {msg}", file=sys.stderr, flush=True)
 
 
+IDENTITY = None
+
+
+def run_git(args, cwd=None):
+    return subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True, encoding="utf-8", errors="replace")
+
+
+def identity():
+    """The -c options that give git a committer when this computer has none: a merge wants one before
+    it starts, and a workflow's checkout does not set one. A name and address of its own otherwise."""
+    global IDENTITY
+    if IDENTITY is None:
+        has = all(run_git(["config", name]).stdout.strip() for name in ("user.name", "user.email"))
+        IDENTITY = [] if has else ["-c", "user.name=couch-tv sync",
+                                   "-c", "user.email=couch-tv-sync@users.noreply.github.com"]
+    return IDENTITY
+
+
 def git(*args, check=True, cwd=None):
-    r = subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True, encoding="utf-8", errors="replace")
+    r = run_git([*identity(), *args], cwd)
     if check and r.returncode != 0:
         raise RuntimeError(f"git {' '.join(args)} failed ({r.returncode}): {(r.stderr or r.stdout).strip()[:400]}")
     return r
@@ -304,9 +322,7 @@ def main():
             return 4
 
         what = ref if not SHA.match(ref) else commit[:10]
-        ident = [] if git("config", "user.email", check=False).stdout.strip() else [
-            "-c", "user.name=couch-tv sync", "-c", "user.email=couch-tv-sync@users.noreply.github.com"]
-        git(*ident, "commit", "-m", f"Merge {a.upstream} {what} into {git('rev-parse', '--abbrev-ref', 'HEAD').stdout.strip()}",
+        git("commit", "-m", f"Merge {a.upstream} {what} into {git('rev-parse', '--abbrev-ref', 'HEAD').stdout.strip()}",
             "-m", f"The original project's {what} ({upstream_url(url)}), merged by scripts/sync-upstream.py "
                   "(.github/workflows/upstream-sync.yml).\n\nThis fork's own parts stay: the touch control, updates "
                   "from this fork's releases, and the version overrides in build.gradle.kts.")
