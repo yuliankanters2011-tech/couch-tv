@@ -13,13 +13,16 @@ What it does
   1. Asks GitHub for the newest release of the original project (or takes --ref) and fetches it.
   2. When this branch already has that commit, prints status=up-to-date and stops.
   3. Merges it without committing (git merge --no-commit --no-ff).
-  4. The one conflict it settles itself is the version in tv-home/android/app/build.gradle.kts, which
+  4. The original's changes under .github/workflows are left out and this fork's own files there
+     stay as they are: the token of a workflow may not push changes to workflow files. They are
+     named in the output (workflow=...), so a person can take them over.
+  5. The one conflict it settles itself is the version in tv-home/android/app/build.gradle.kts, which
      the original changes with every release and this fork changed too: the original's versionCode
      and versionName are taken, this fork's own lines beside them are kept.
-  5. Any other conflict: the merge is undone and the files are named. Exit 3.
-  6. Checks that this fork's own pieces are still in the merged tree (the touch control, the update
+  6. Any other conflict: the merge is undone and the files are named. Exit 3.
+  7. Checks that this fork's own pieces are still in the merged tree (the touch control, the update
      address, the release workflow). Exit 4 when one is gone, the merge undone.
-  7. Commits the merge.
+  8. Commits the merge.
 
 Standard output is key=value lines, one a line:
   status=merged|up-to-date|conflict|missing   what happened
@@ -29,6 +32,8 @@ Standard output is key=value lines, one a line:
   version=...                                 the original's versionName in the merged build.gradle.kts
   conflict=FILE                               a file a person has to merge (conflict), one line each
   missing=FILE: WHAT                          a piece of this fork the merge took away (missing)
+  workflows=N                                 how many workflow files of the original were left out
+  workflow=FILE                               one of them, one line each (merged)
 
 Exit codes: 0 merged or nothing to do, 1 could not do it (no network, unknown ref, a dirty tree),
 3 a conflict needs a person, 4 the merge took away something of this fork's.
@@ -46,7 +51,12 @@ from pathlib import Path
 # The repository this is run in (main() sets it from git), not the directory the script was copied from.
 ROOT = Path.cwd()
 GRADLE = "tv-home/android/app/build.gradle.kts"
+WORKFLOWS = ".github/workflows"
 UPSTREAM = "Seagey/couch-tv"
+# A workflow's checkout leaves this repository's token in git, and git would send it to the original
+# project as well, which does not take a token made for this repository. An empty value on the
+# command line takes the header away for the calls that go there.
+NO_TOKEN = ["-c", "http.https://github.com/.extraheader="]
 VERSION_LINE = re.compile(r"^(\s*)version(Code|Name)\s*=\s*(\S.*?)\s*$")
 SHA = re.compile(r"^[0-9a-f]{40}$")
 
@@ -124,7 +134,7 @@ def release_from_api(upstream, token=None):
 def newest_tag(url):
     """The highest release tag of the original project that git itself knows (v1.2.3: numbers and
     dots, so no pre-release). For when GitHub's API cannot be asked."""
-    r = git("ls-remote", "--tags", "--refs", url, check=False)
+    r = git(*NO_TOKEN, "ls-remote", "--tags", "--refs", url, check=False)
     if r.returncode != 0:
         raise RuntimeError(f"could not list the tags of {upstream_url(url)}: {(r.stderr or r.stdout).strip()[:300]}")
     tags = [line.split("refs/tags/", 1)[1] for line in r.stdout.splitlines() if "refs/tags/" in line]
@@ -149,14 +159,14 @@ def latest_release(upstream, url):
 
 def fetch(url, ref):
     """Fetches a tag, a branch or a commit of the original project; answers its commit."""
-    tag = git("fetch", "--quiet", "--no-tags", url, f"+refs/tags/{ref}:refs/tags/{ref}", check=False)
+    tag = git(*NO_TOKEN, "fetch", "--quiet", "--no-tags", url, f"+refs/tags/{ref}:refs/tags/{ref}", check=False)
     if tag.returncode == 0:
         return git("rev-parse", "--verify", "--quiet", f"refs/tags/{ref}^{{commit}}").stdout.strip()
-    branch = git("fetch", "--quiet", "--no-tags", url, f"+refs/heads/{ref}:refs/remotes/upstream-sync/{ref}", check=False)
+    branch = git(*NO_TOKEN, "fetch", "--quiet", "--no-tags", url, f"+refs/heads/{ref}:refs/remotes/upstream-sync/{ref}", check=False)
     if branch.returncode == 0:
         return git("rev-parse", "--verify", f"refs/remotes/upstream-sync/{ref}").stdout.strip()
     if SHA.match(ref):
-        sha = git("fetch", "--quiet", "--no-tags", url, ref, check=False)
+        sha = git(*NO_TOKEN, "fetch", "--quiet", "--no-tags", url, ref, check=False)
         if sha.returncode == 0:
             return git("rev-parse", "--verify", "FETCH_HEAD^{commit}").stdout.strip()
     raise RuntimeError(f"{upstream_url(url)} has no tag, branch or commit called {ref}")
@@ -236,6 +246,22 @@ def unmerged():
     return [f for f in git("diff", "--name-only", "--diff-filter=U").stdout.splitlines() if f.strip()]
 
 
+def keep_own_workflows():
+    """Takes the original's changes under .github/workflows out of the merge: every file there that
+    HEAD has stays as HEAD has it, a file the original added goes. Answers the paths left out."""
+    left_out = set()
+    for line in git("-c", "diff.renames=false", "diff", "--cached", "--name-status", "HEAD", "--", WORKFLOWS).stdout.splitlines():
+        status, _, path = line.partition("\t")
+        if not path or path in left_out:
+            continue
+        left_out.add(path)
+        if status == "A" or git("cat-file", "-e", f"HEAD:{path}", check=False).returncode != 0:
+            git("rm", "-q", "-f", "--", path)          # the original added it: it goes
+        else:
+            git("checkout", "HEAD", "--", path)        # this fork's own file, changed or removed by the original: it stays
+    return sorted(left_out)
+
+
 def settle_conflicts(commit):
     """Settles the version conflict in build.gradle.kts. Answers the files still unmerged."""
     left = unmerged()
@@ -303,6 +329,10 @@ def main():
             out(status="up-to-date", upstream=a.upstream, ref=ref)
             return 0
 
+        left_out = keep_own_workflows()
+        if left_out:
+            say("the original changed " + ", ".join(left_out) + ": left out, this fork's own workflow files stay")
+
         left = settle_conflicts(commit)
         if left:
             git("merge", "--abort")
@@ -322,17 +352,21 @@ def main():
             return 4
 
         what = ref if not SHA.match(ref) else commit[:10]
+        note = ("" if not left_out else "\n\nThe original's changes to " + ", ".join(left_out) + " are left out: "
+                "a workflow may not push changes to workflow files, so this fork's own files there stay.")
         git("commit", "-m", f"Merge {a.upstream} {what} into {git('rev-parse', '--abbrev-ref', 'HEAD').stdout.strip()}",
             "-m", f"The original project's {what} ({upstream_url(url)}), merged by scripts/sync-upstream.py "
                   "(.github/workflows/upstream-sync.yml).\n\nThis fork's own parts stay: the touch control, updates "
-                  "from this fork's releases, and the version overrides in build.gradle.kts.")
+                  "from this fork's releases, and the version overrides in build.gradle.kts." + note)
         head = git("rev-parse", "HEAD").stdout.strip()
         if git("rev-parse", "HEAD^2").stdout.strip() != commit:
             raise RuntimeError("the merge commit does not have the original project's commit as its second parent")
         version = version_lines((ROOT / GRADLE).read_text(encoding="utf-8")).get("Name", "")
         say(f"merged {a.upstream} {what} as {head[:10]}")
         out(status="merged", upstream=a.upstream, ref=ref, commit=head,
-            version=re.sub(r'^versionName\s*=\s*"?([^"]*)"?$', r"\1", version))
+            version=re.sub(r'^versionName\s*=\s*"?([^"]*)"?$', r"\1", version), workflows=len(left_out))
+        for path in left_out:
+            out(workflow=path)
         return 0
     except RuntimeError as e:
         sys.exit(f"sync: {e}")

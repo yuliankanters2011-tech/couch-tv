@@ -56,9 +56,8 @@ jobs:
         with:
           ref: main
           fetch-depth: 0
-          # The token checkout leaves in git would be sent to the original project as well, which
-          # does not take it (it is made for this repository). The push below brings its own.
-          persist-credentials: false
+          # The token checkout leaves in git is for the push below. scripts/sync-upstream.py takes
+          # it off the calls it makes to the original project, which does not take it.
 
       - name: A name for the merge commit
         # checkout leaves git without a committer, and a merge wants one before it starts
@@ -93,7 +92,7 @@ jobs:
           cat "$RUNNER_TEMP/sync.out"
           while IFS='=' read -r key value; do
             case "$key" in
-              status|upstream|ref|commit|version) echo "$key=$value" >> "$GITHUB_OUTPUT" ;;
+              status|upstream|ref|commit|version|workflows) echo "$key=$value" >> "$GITHUB_OUTPUT" ;;
             esac
           done < "$RUNNER_TEMP/sync.out"
           echo "code=$code" >> "$GITHUB_OUTPUT"
@@ -122,16 +121,22 @@ jobs:
           SYNC_REF: ${{ steps.sync.outputs.ref }}
           SYNC_COMMIT: ${{ steps.sync.outputs.commit }}
           SYNC_VERSION: ${{ steps.sync.outputs.version }}
-          GH_TOKEN: ${{ github.token }}
+          SYNC_WORKFLOWS: ${{ steps.sync.outputs.workflows }}
         run: |
-          # the token goes to this repository only, for this one push
-          git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)" \
-            push origin HEAD:main
+          if ! git push origin HEAD:main 2> "$RUNNER_TEMP/push.err"; then
+            # the reason as an annotation, so it can be read on the run's page without the log
+            head -5 "$RUNNER_TEMP/push.err" | while IFS= read -r line; do echo "::error::$line"; done
+            exit 1
+          fi
           {
             echo "### Merged $UPSTREAM $SYNC_REF"
             echo
             echo "- commit: \`$SYNC_COMMIT\`"
             echo "- the version in build.gradle.kts is now $SYNC_VERSION"
+            if [ "${SYNC_WORKFLOWS:-0}" != "0" ]; then
+              echo "- left out, because a workflow may not push changes to workflow files (this fork's own stay):"
+              grep '^workflow=' "$RUNNER_TEMP/sync.out" | sed 's/^workflow=/  - `/; s/$/`/'
+            fi
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Publish the new APK
