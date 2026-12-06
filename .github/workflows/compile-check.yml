@@ -3,6 +3,8 @@
 name: Compile check
 
 on:
+  push:
+    branches: [arena/713f2423-couch-tv]
   workflow_dispatch:
 
 permissions:
