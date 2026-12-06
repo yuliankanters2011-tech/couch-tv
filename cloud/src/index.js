@@ -726,6 +726,35 @@ async function tvInbox(req, env) {
   return json({ items: items.map((i) => ({ code: i.code, title: i.title })), poll: 604800 });
 }
 
+// The household's details for a linked TV, asked by the TV itself with its link (no design needed):
+// what the account keeps under Huishouden, as the pack the TV reads (the server's v, rev and at in
+// front, then the photo albums and this TV's own app settings). The TV asks when it wakes or comes to
+// the front, so a town or a name changed on the site is on the TV within minutes.
+//  - a TV whose owner switched the details off under TV's gets none;
+//  - a wipe comes as {wipe: true} (the TV takes off what came from the account);
+//  - rev always says which version the account is at, so a TV that already has it asks for nothing.
+async function tvHome(req, env) {
+  const db = env.DB, tv = await needTv(req, env), t = now();
+  const h = await one(db, "SELECT * FROM homes WHERE user_id = ?", tv.user_id);
+  await run(db, "UPDATE tvs SET last_seen_at = ? WHERE id = ?", t, tv.id);
+  if (!h) return json({ rev: 0, home: null });
+  const settings = parseJson(tv.settings, { home: true, photos: true });
+  if (settings.home === false) return json({ rev: h.rev, home: null });
+  const at = new Date(h.updated_at * 1000).toISOString();
+  if (h.wipe) return json({ rev: h.rev, home: { v: 1, rev: h.rev, at, wipe: true } });
+  if (!h.doc_id) return json({ rev: h.rev, home: null });
+  const own = (await getDoc(db, h.doc_id)).trim();
+  if (!own.startsWith("{") || !own.endsWith("}")) return json({ rev: h.rev, home: null });
+  const parts = [];
+  if (settings.photos !== false) {
+    const photos = await packPhotos(db, new URL(req.url).origin, env, tv.user_id, t + PHOTO_TTL);
+    if (photos && own.length + JSON.stringify(photos).length < MAX_HOME + 16000) parts.push('"photos":' + JSON.stringify(photos));
+  }
+  if (plain(settings.apps)) parts.push('"tv":' + JSON.stringify({ apps: settings.apps }));
+  const inner = own.slice(1, -1).trim();
+  return text(`{"rev":${h.rev},"home":{"v":1,"rev":${h.rev},"at":${JSON.stringify(at)}${inner ? "," + inner : ""}${parts.map((p) => "," + p).join("")}}}`);
+}
+
 async function tvLeave(req, env) {
   const db = env.DB, tv = await needTv(req, env);
   await db.batch([
@@ -788,6 +817,7 @@ async function route(req, env, method, path, url) {
   if (path === "/v1/tv/link/start" && method === "POST") return tvLinkStart(req, env);
   if (path === "/v1/tv/link/poll" && method === "POST") return tvLinkPoll(req, env);
   if (path === "/v1/tv/inbox" && method === "GET") return tvInbox(req, env);
+  if (path === "/v1/tv/home" && method === "GET") return tvHome(req, env);
   if (path === "/v1/tv/leave" && method === "POST") return tvLeave(req, env);
   if (path === "/v1/tv/report" && method === "POST") return tvReport(req, env);
   if (path === "/v1/auth/signup" && method === "POST") return signup(req, env);

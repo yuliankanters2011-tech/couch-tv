@@ -31,6 +31,8 @@ class PhoneServerTest {
         val dir: File = Files.createTempDirectory("phonepage").toFile()
         override fun asset(path: String) = when (path) {
             "www/ontv/setup.html" -> ByteArrayInputStream("<title>Home settings</title><script src=\"/ontv/shim.js\"></script>".toByteArray())
+            "www/ontv/remote.html" -> ByteArrayInputStream("<title>Remote</title>".toByteArray())
+            "www/ontv/send.html" -> ByteArrayInputStream("<title>Send a design</title>".toByteArray())
             "www/ontv/shim.js" -> ByteArrayInputStream("// shim".toByteArray())
             "www/tv/phone-words.js" -> ByteArrayInputStream("// words".toByteArray())
             "www/tv/widgets.js" -> ByteArrayInputStream("// widgets".toByteArray())
@@ -55,6 +57,14 @@ class PhoneServerTest {
         override fun showCode(code: String) { shown += code }
         override fun tmpDir() = dir
         override fun appIcon(pkg: String): ByteArray? = if (pkg == "com.netflix.ninja") byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47) else null
+        // the phone's remote
+        val keys = mutableListOf<Pair<String, Boolean>>()
+        val launched = mutableListOf<String>()
+        val volumes = mutableListOf<String>()
+        override fun key(name: String, hold: Boolean): Boolean { keys += name to hold; return true }
+        override fun apps(): org.json.JSONArray = org.json.JSONArray().put(JSONObject().put("package", "com.netflix.ninja").put("label", "Netflix"))
+        override fun launch(pkg: String): Boolean = pkg == "com.netflix.ninja".also { if (it) launched += pkg }
+        override fun volume(action: String): Boolean { volumes += action; return true }
         // smart home set up from a phone on this same server: HaPhone's own rules, with no Android context
         override fun ha(method: String, path: String, query: Map<String, String>, body: String, hostHeader: String?, port: Int) =
             app.couchtv.ha.HaPhone.handleFor(null, method, path, query, body, hostHeader, port) { name ->
@@ -303,6 +313,73 @@ class PhoneServerTest {
         rs.forEach { it.join() }
         assertEquals(4, host.uploads.size)
         assertEquals(4, host.uploads.toSet().size)
+    }
+
+    // ---- the phone's remote (/remote): keys by name, the TV's apps, the volume; all behind the pairing
+
+    @Test fun remoteKeysAppsAndVolume() {
+        val t = paired()
+        assertEquals(401, call("POST", "/api/key", "{\"key\":\"up\"}").status)   // the remote needs the pairing too
+        assertEquals(401, call("GET", "/api/apps").status)
+        val up = call("POST", "/api/key", "{\"key\":\"up\"}", token = t)
+        assertEquals(200, up.status)
+        assertTrue(up.json.getBoolean("sent"))
+        assertEquals(listOf("up" to false), host.keys)
+        assertEquals(200, call("POST", "/api/key", "{\"key\":\"back\",\"hold\":true}", token = t).status)
+        assertEquals(listOf("up" to false, "back" to true), host.keys)
+        assertEquals(400, call("POST", "/api/key", "{\"key\":\"power\"}", token = t).status)   // not a key of the remote
+        assertEquals(400, call("POST", "/api/key", "{}", token = t).status)
+        assertEquals(2, host.keys.size)
+        val apps = call("GET", "/api/apps", token = t)
+        assertEquals(200, apps.status)
+        assertEquals("com.netflix.ninja", apps.json.getJSONArray("apps").getJSONObject(0).getString("package"))
+        assertEquals("Netflix", apps.json.getJSONArray("apps").getJSONObject(0).getString("label"))
+        assertEquals(200, call("POST", "/api/launch", "{\"app\":\"com.netflix.ninja\"}", token = t).status)
+        assertEquals(listOf("com.netflix.ninja"), host.launched)
+        assertEquals(404, call("POST", "/api/launch", "{\"app\":\"com.nope.app\"}", token = t).status)
+        assertEquals(400, call("POST", "/api/launch", "{\"app\":\"../etc\"}", token = t).status)
+        assertEquals(listOf("com.netflix.ninja"), host.launched)
+        assertEquals(200, call("POST", "/api/volume", "{\"action\":\"down\"}", token = t).status)
+        assertEquals(listOf("down"), host.volumes)
+        assertEquals(400, call("POST", "/api/volume", "{\"action\":\"louder\"}", token = t).status)
+        assertEquals(listOf("down"), host.volumes)
+    }
+
+    // ---- a design from the phone (/send): handed to the home page as it came, nothing kept here
+
+    @Test fun designFromThePhoneIsHandedToThePage() {
+        val t = paired()
+        assertEquals(401, call("POST", "/api/design", "{\"text\":\"{}\"}").status)
+        host.answer = { c -> if (c.contains("phoneDesign")) JSONObject().put("ok", true) else null }
+        val text = "{\"design\":{\"v\":1},\"home\":{\"v\":1,\"rev\":2}}"
+        val a = call("POST", "/api/design", JSONObject().put("text", text).toString(), token = t)
+        assertEquals(200, a.status)
+        assertTrue(host.codes.last().contains("tv.phoneDesign(" + JSONObject.quote(text) + ")"))
+        // the page says no (a design it cannot read): the phone is told why
+        host.answer = { JSONObject().put("ok", false).put("error", "That design could not be used.") }
+        val bad = call("POST", "/api/design", "{\"text\":\"nonsense\"}", token = t)
+        assertEquals(400, bad.status)
+        assertEquals("That design could not be used.", bad.json.getString("error"))
+        // the home is not open on the TV
+        host.answer = { null }
+        assertEquals(503, call("POST", "/api/design", "{\"text\":\"{}\"}", token = t).status)
+        assertEquals(400, call("POST", "/api/design", "{}", token = t).status)
+        assertEquals(400, call("POST", "/api/design", "{\"text\":7}", token = t).status)
+        val big = JSONObject().put("text", "x".repeat(PhoneServer.MAX_DESIGN + 1)).toString()
+        assertEquals(413, call("POST", "/api/design", big, token = t).status)
+    }
+
+    @Test fun remoteAndSendPagesAndTheirLinks() {
+        assertEquals("<title>Remote</title>", call("GET", "/remote").body)
+        assertEquals("<title>Send a design</title>", call("GET", "/send/").body)
+        assertEquals(404, call("GET", "/ontv/remote.html").status)   // only by their own addresses
+        val a = srv.link("192.0.2.7", "/remote")!!.getString("url")
+        assertTrue(a.startsWith("http://192.0.2.7:$port/remote#pin="))
+        assertTrue(srv.link("192.0.2.7", "/send")!!.getString("url").startsWith("http://192.0.2.7:$port/send#pin="))
+        // the three pages share the one live code (asking for another never kills the QR's)
+        assertEquals(a.takeLast(6), srv.link("192.0.2.7")!!.getString("url").takeLast(6))
+        assertEquals(a.takeLast(6), srv.link("192.0.2.7", "/remote")!!.getString("url").takeLast(6))
+        assertTrue(srv.link("192.0.2.7", "/etc/passwd")!!.getString("url").contains("/setup#pin="))
     }
 
     @Test fun pageWordsServedWhenBundled() {

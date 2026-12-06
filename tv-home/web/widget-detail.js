@@ -1147,10 +1147,15 @@
   }
 
   // ---------------- open and close ----------------
-  function stageScale() { return (window.innerWidth || 1920) / STAGE.w; }
+  // the 1920 x 1080 stage on this screen: fitted inside it, so a very wide screen never cuts the panel
+  // off, and in the middle (a 16:10 tablet has room above and under it)
+  function stageBox() {
+    var W = window.innerWidth || 1920, H = window.innerHeight || 1080, k = Math.min(W / STAGE.w, H / STAGE.h);
+    return { k: k, x: Math.max(0, (W - STAGE.w * k) / 2), y: Math.max(0, (H - STAGE.h * k) / 2), w: W / k, h: H / k };
+  }
   function rectIn(el) {
-    var k = stageScale(), r = el.getBoundingClientRect();
-    return { left: r.left / k, top: r.top / k, width: Math.max(40, r.width / k), height: Math.max(40, r.height / k) };
+    var s = stageBox(), r = el.getBoundingClientRect();
+    return { left: (r.left - s.x) / s.k, top: (r.top - s.y) / s.k, width: Math.max(40, r.width / s.k), height: Math.max(40, r.height / s.k) };
   }
   function xf(r, t) { return "translate(" + px(r.left - t.left) + "," + px(r.top - t.top) + ") scale(" + (r.width / t.width).toFixed(4) + "," + (r.height / t.height).toFixed(4) + ")"; }
   function open(from, env, api) {
@@ -1160,12 +1165,13 @@
     if (!B[name]) name = "setup";
     var wrap = from; while (wrap && !(wrap.classList && wrap.classList.contains("cw-o"))) wrap = wrap.parentNode;
     S = { name: name, o: o, env: env || {}, api: api || {}, from: from, id: wrap ? wrap.getAttribute("data-obj") : "", stops: [], cur: 0, start: 0, said: false };
-    var scrim = E("div", "cwd-scrim"), stage = E("div", "cwd-stage", "transform:scale(" + stageScale() + ")"), panel = E("div", "cwd-panel"), body = E("div", "cwd-in");
+    var sb = stageBox(), scrim = E("div", "cwd-scrim"), stage = E("div", "cwd-stage", "transform:translate(" + sb.x + "px," + sb.y + "px) scale(" + sb.k + ")"), panel = E("div", "cwd-panel"), body = E("div", "cwd-in");
     S.scrim = scrim; S.stage = stage; S.panel = panel; S.body = body;
     S.msgEl = E("div", "cwd-msg");
     panel.appendChild(body); panel.appendChild(S.msgEl); stage.appendChild(panel);
     try { B[name](o, S.env); } catch (e) { while (body.firstChild) body.removeChild(body.firstChild); S.stops = []; B.setup(o, S.env); }
-    var target = S.full ? { left: 0, top: 0, width: STAGE.w, height: STAGE.h } : PANEL;
+    // full screen layers (photos, a camera) fill the whole screen, whatever its shape
+    var target = S.full ? { left: 0, top: 0, width: sb.w, height: sb.h } : PANEL;
     panel.style.left = px(target.left); panel.style.top = px(target.top); panel.style.width = px(target.width); panel.style.height = px(target.height);
     S.target = target;
     document.body.appendChild(scrim); document.body.appendChild(stage);

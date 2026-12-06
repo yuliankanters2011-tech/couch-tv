@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="referrer" content="no-referrer">
+<title>Send a design</title>
+<!-- pairing (the code from the TV, once) and the token on every /api call; then the page in the phone's language -->
+<script src="/ontv/shim.js"></script>
+<script src="/tv/phone-words.js"></script>
+<style>
+  :root { color-scheme: dark; --bg:#0b0b0d; --card:#16161a; --line:#2c2c33; --ink:#f2ead8; --dim:#bdb6a7; --amber:#ffb52e; --bad:#ff7a6b; --good:#7ddc8a; }
+  * { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.45 -apple-system, system-ui, sans-serif; padding: 14px 16px 40px; padding-bottom: calc(40px + env(safe-area-inset-bottom)); }
+  main { max-width: 460px; margin: 0 auto; }
+  h1 { font-size: 26px; margin: 10px 0 4px; }
+  p { color: var(--dim); margin: 6px 0; }
+  a { color: var(--amber); }
+  /* the two other pages of this TV; the title under it says which page this is. They wrap to a second row
+     when the language needs it, so nothing is ever cut off or makes the page wider than the phone. */
+  .tabs { display: flex; flex-wrap: wrap; gap: 8px; position: sticky; top: 0; z-index: 5; padding: 8px 16px; margin: 0 -16px; background: linear-gradient(var(--bg) 85%, transparent); }
+  .tabs a { flex: 1 1 auto; text-align: center; padding: 9px 12px; border-radius: 999px; background: #1d1d22; border: 1px solid var(--line); color: var(--ink); text-decoration: none; font-size: 15px; font-weight: 600; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 16px; margin: 16px 0; }
+  button, .btn { display: flex; align-items: center; justify-content: center; width: 100%; min-height: 52px; margin-top: 12px; padding: 12px 16px; border-radius: 12px; border: 0; background: #26262d; color: var(--ink); font: inherit; font-weight: 600; text-decoration: none; cursor: pointer; text-align: center; }
+  button.go, .btn.go { background: var(--amber); color: #111; }
+  button:disabled { opacity: .5; cursor: default; }
+  .pick { position: relative; overflow: hidden; }
+  .pick input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
+  .pick:focus-within { outline: 3px solid var(--amber); outline-offset: 2px; }
+  .file { margin: 12px 0 0; color: var(--ink); font-weight: 600; overflow-wrap: anywhere; }
+  .msg { min-height: 22px; margin-top: 12px; color: var(--amber); font-size: 15px; }
+  .msg.bad { color: var(--bad); } .msg.ok { color: var(--good); }
+  :focus-visible { outline: 3px solid var(--amber); outline-offset: 2px; }
+</style>
+</head>
+<body>
+<main>
+  <nav class="tabs">
+    <a href="/setup">Home settings</a><a href="/remote">Remote</a>
+  </nav>
+  <h1>Send a design</h1>
+  <p>Pick a design file you downloaded in the app. It goes straight from this phone to the TV, which then asks whether to use it.</p>
+
+  <div class="card">
+    <label class="btn go pick">Choose a design file<input id="file" type="file" accept=".json,application/json" aria-label="Choose a design file"></label>
+    <p class="file" id="chosen"></p>
+    <button type="button" class="go" id="send" disabled>Send to the TV</button>
+    <div class="msg" id="msg" role="status"></div>
+  </div>
+
+  <p>In the app, open the designer and tap Download. <a href="https://yuliankanters2011-tech.github.io/couch-tv/app/" target="_blank" rel="noopener">Open the app</a></p>
+</main>
+<script>
+(function () {
+  'use strict';
+  var MAX = 1400 * 1000;   // what the TV takes in one go (PhoneServer.kt MAX_DESIGN)
+  var file = document.getElementById('file'), chosen = document.getElementById('chosen'), send = document.getElementById('send'), msg = document.getElementById('msg');
+  var text = null;
+  var OFFLINE = 'The phone is not reaching the TV. Check this phone is on the same Wi-Fi as the TV.';
+  function kind(k) { msg.className = 'msg' + (k ? ' ' + k : ''); }
+  // the bar stays on top: whatever is scrolled to (by a key, a link or a search) is never under it
+  var bar = document.querySelector('.tabs');
+  function room() { document.documentElement.style.scrollPaddingTop = (bar.offsetHeight + 12) + 'px'; }
+  room(); window.addEventListener('resize', room);
+  // the page in the TV's language, as Home settings does (phone-words.js keeps it for the next visit)
+  fetch('/api/settings').then(function (r) { return r.ok ? r.json() : null; }).then(function (j) {
+    if (j && window.PhoneWords) window.PhoneWords.set(j.settings && j.settings.lang);
+    room();   // a longer language may need a second row
+  }, function () {});
+
+  file.addEventListener('change', function () {
+    var f = file.files && file.files[0];
+    text = null; send.disabled = true; chosen.textContent = '';
+    msg.textContent = ''; kind('');
+    if (!f) return;
+    if (f.size > MAX) { msg.textContent = 'That design is too big.'; kind('bad'); file.value = ''; return; }
+    var r = new FileReader();
+    r.onerror = function () { msg.textContent = 'That file could not be read.'; kind('bad'); file.value = ''; };
+    r.onload = function () {
+      text = String(r.result || '');
+      chosen.textContent = f.name + ' (' + Math.max(1, Math.round(f.size / 1024)) + ' kB)';
+      send.disabled = !text;
+    };
+    r.readAsText(f);
+  });
+
+  send.addEventListener('click', function () {
+    if (!text) return;
+    send.disabled = true;
+    msg.textContent = 'Sending…'; kind('');
+    // shim.js adds the pairing token to every /api call on this TV
+    fetch('/api/design', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text: text }) })
+      .then(function (r) {
+        return r.json().catch(function () { return {}; }).then(function (j) {
+          if (r.ok) return;
+          // what the TV itself says when it has a reason (it is in the phone's language too), else the plain reasons here
+          throw new Error(r.status === 503 ? 'Open the Couch TV home on the TV first, then send the design again.' :
+            r.status === 413 ? 'That design is too big.' : j.error || 'That design could not be read. Check that it is a design from your account.');
+        });
+      }, function () { throw new Error(OFFLINE); })
+      .then(function () {
+        msg.textContent = 'Sent. On the TV, pick Use this design, then press OK.'; kind('ok');
+        text = null; chosen.textContent = ''; file.value = '';
+      }, function (e) { msg.textContent = e.message; kind('bad'); send.disabled = !text; });
+  });
+})();
+</script>
+</body>
+</html>

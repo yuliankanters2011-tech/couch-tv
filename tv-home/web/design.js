@@ -1827,6 +1827,14 @@
   }
 
   function weatherKey() { var w = document.querySelector("#date .wx"); return w ? w.textContent : ""; }
+  // Where the design's 1920 x 1080 sits on this screen. A 16:9 screen shows it exactly as it was made.
+  // A screen of another shape (a 16:10 tablet, a very wide one) gets the whole design fitted inside it,
+  // never cut off: the spare height is left at the top, so a dock at the bottom of the design is at the
+  // bottom of the screen, and the spare width is split between left and right.
+  function stage() {
+    var W = innerWidth || 1920, H = innerHeight || 1080, u = Math.min(W / 1920, H / 1080);
+    return { unit: u, x: Math.max(0, Math.round((W - 1920 * u) / 2)), y: Math.max(0, Math.round(H - 1080 * u)) };
+  }
   function objects(d) {
     var objs = list(d.objects).slice(0, 80);
     ["back", "front"].forEach(function (side) {
@@ -1837,7 +1845,8 @@
         layers[side].setAttribute("aria-hidden", "true");
         document.body.appendChild(layers[side]);
       }
-      layers[side].style.transform = "scale(" + innerWidth / 1920 + ")";
+      var st = stage();
+      layers[side].style.transform = "translate(" + st.x + "px," + st.y + "px) scale(" + st.unit + ")";
       var mine = objs.filter(function (o) { return (o.layer === "back" ? "back" : "front") === side && idOk(o.id); });
       // drawn again only when something it shows has changed (the clock's minute, the weather, live rooms)
       var sig = JSON.stringify([mine, DEMO_ON, LIVE.rooms, weatherKey(), timeText({}), DATA_V, D && D.look, EDITS]);
@@ -1895,7 +1904,7 @@
     var grid = document.getElementById("grid");
     if (!grid) return;
     guarding = true;
-    var unit = innerWidth / 1920, inflow = ROOT.classList.contains("cd-wmode") ? [] : [].slice.call(grid.querySelectorAll(".app:not(.cd-free)")).map(function (n) { return n.getBoundingClientRect(); }).filter(function (b) { return b.width > 4; });
+    var st = stage(), unit = st.unit, inflow = ROOT.classList.contains("cd-wmode") ? [] : [].slice.call(grid.querySelectorAll(".app:not(.cd-free)")).map(function (n) { return n.getBoundingClientRect(); }).filter(function (b) { return b.width > 4; });
     var front = layers.front ? [].slice.call(layers.front.children) : [];
     // put everything back where the design says first
     PART_BOX.forEach(function (pb) { [].slice.call(document.querySelectorAll(pb[1])).forEach(function (node) { if (node.getAttribute("data-nogo")) { node.removeAttribute("data-nogo"); node.style.removeProperty("visibility"); } }); });
@@ -1905,12 +1914,12 @@
       var pad = 20 * unit, z = { l: Infinity, t: Infinity, r: -Infinity, b: -Infinity };
       inflow.forEach(function (b) { z.l = Math.min(z.l, b.left); z.t = Math.min(z.t, b.top); z.r = Math.max(z.r, b.right); z.b = Math.max(z.b, b.bottom); });
       z.l -= pad; z.t -= pad; z.r += pad; z.b += pad + 34 * unit;
-      ZONE = { l: z.l / unit, t: z.t / unit, r: z.r / unit, b: z.b / unit };   // for the designer, in 1920 x 1080
+      ZONE = { l: (z.l - st.x) / unit, t: (z.t - st.y) / unit, r: (z.r - st.x) / unit, b: (z.b - st.y) / unit };   // for the designer, in 1920 x 1080
       var hits = function (b) { return b.width > 0 && b.right > z.l && b.left < z.r && b.bottom > z.t && b.top < z.b; };
       front.forEach(function (n) {
         var b = n.getBoundingClientRect();
         if (!hits(b)) return;
-        var top = (z.t - b.height) / unit;   // in 1920 x 1080 pixels, the layer's own
+        var top = (z.t - st.y - b.height) / unit;   // in 1920 x 1080 pixels, the layer's own
         if (top >= 60) {
           n.style.top = Math.round(top) + "px";
           // then from the box really drawn there (a font may have changed its height since)
@@ -1935,7 +1944,7 @@
       [].slice.call(grid.querySelectorAll(".app.cd-free")).forEach(function (el) {
         var b = el.getBoundingClientRect();
         if (!hits(b)) return;
-        if (z.t - b.height < 60 * unit) { el.style.visibility = "hidden"; return; }
+        if (z.t - b.height < st.y + 60 * unit) { el.style.visibility = "hidden"; return; }
         el.style.top = (parseFloat(el.style.top) + ((z.t - b.height) - b.top) / sx) + "px";
       });
     }
@@ -1990,7 +1999,7 @@
     if (dockStyle.textContent !== rule) dockStyle.textContent = rule;
     // pulled out apps: placed from the dock's box, so they land where the design says
     if (free.length) {
-      var gr = grid.getBoundingClientRect(), sx = grid.offsetWidth ? gr.width / grid.offsetWidth : 1, unit = innerWidth / 1920;
+      var gr = grid.getBoundingClientRect(), sx = grid.offsetWidth ? gr.width / grid.offsetWidth : 1, st = stage(), unit = st.unit;
       free.forEach(function (f) {
         f[0].style.visibility = "";
         var el = f[0], t = f[1], s = num(t.scale, 1, 0.2, 4);
@@ -1998,11 +2007,11 @@
         var edge = 112 * s;   // its own size, not the dock's
         // inside the safe area, whatever the design says (80 at the sides, 60 at the top and bottom)
         var wx = Math.max(80, Math.min(1840 - edge, num(t.x, 80, -3840, 3840))), wy = Math.max(60, Math.min(1020 - edge, num(t.y, 60, -2160, 2160)));
-        el.style.left = ((wx * unit - gr.left) / sx) + "px";
-        el.style.top = ((wy * unit - gr.top) / sx) + "px";
+        el.style.left = ((wx * unit + st.x - gr.left) / sx) + "px";
+        el.style.top = ((wy * unit + st.y - gr.top) / sx) + "px";
         el.style.width = el.style.height = (edge * unit / sx) + "px";
         // then check where it really landed (the dock may have moved since it was measured) and correct
-        var want = { x: wx * unit, y: wy * unit };
+        var want = { x: wx * unit + st.x, y: wy * unit + st.y };
         var got = el.getBoundingClientRect();
         if (Math.abs(got.left - want.x) > 0.5) el.style.left = (parseFloat(el.style.left) + (want.x - got.left) / sx) + "px";
         if (Math.abs(got.top - want.y) > 0.5) el.style.top = (parseFloat(el.style.top) + (want.y - got.top) / sx) + "px";
@@ -2780,11 +2789,21 @@
       finally { if (arg) { if (had === null) root.removeAttribute("data-arg"); else root.setAttribute("data-arg", had); } }
     }
     // a sheet over the home: a folder opened full screen, or the hold OK menu. The remote stays in it.
+    // A sheet covers the whole screen, whatever its shape: the 1920 x 1080 stage is fitted inside the
+    // screen and made as large as it (a 16:10 tablet has room under it, a very wide screen at the sides).
+    // Returns the spare width at each side, in the stage's own pixels.
+    function sheetStage(el) {
+      var W = innerWidth || 1920, H = innerHeight || 1080, k = Math.min(W / 1920, H / 1080), side = Math.max(0, (W / k - 1920) / 2);
+      el.style.width = (W / k) + "px"; el.style.height = (H / k) + "px";
+      el.style.transform = "scale(" + k + ")";
+      return side;
+    }
     function openSheet(title, items, hint) {
       closeSheet();
       // a menu (cw-msheet): a solid backdrop and rows that fit 1080 with the title and the hint (launch audit, 24 Nov
       // 2026: on a Studio design the big clock showed through the rows, and the title and hint were cut off)
-      var el = h("div", "cw-sheet" + (items.menu ? " cw-msheet" : ""), { transform: "scale(" + innerWidth / 1920 + ")" }, [h("h2", "", null, [title])]);
+      var el = h("div", "cw-sheet" + (items.menu ? " cw-msheet" : ""), null, [h("h2", "", null, [title])]);
+      sheetStage(el);
       // a line to read, never a stop for the remote (a widget with nothing to set on the TV)
       if (items.note) el.appendChild(h("div", "cw-hint cw-note", { margin: "-24px 0 40px" }, [items.note]));
       var row = h("div", items.menu ? "cw-menu" : "cw-sheet-apps", null, items.nodes);
@@ -2989,7 +3008,8 @@
       S.count = h("span", "cw-as-count", null, [""]);
       S.grid = h("div", "cw-sheet-apps cw-as-grid", null, []);
       S.hint = h("div", "cw-hint cw-as-hint", null, []);
-      var el = h("div", "cw-sheet cw-appsheet", { transform: "scale(" + innerWidth / 1920 + ")" }, [h("div", "cw-as-head", null, [h("h2", "", null, [title]), S.count]), S.grid, S.hint]);
+      var el = h("div", "cw-sheet cw-appsheet", null, [h("div", "cw-as-head", null, [h("h2", "", null, [title]), S.count]), S.grid, S.hint]);
+      el.style.padding = "0 " + (160 + sheetStage(el)) + "px";   // its column stays in the middle of a very wide screen
       document.body.appendChild(el);
       sheet = { el: el, nodes: [], i: 0, apps: S };
       asDraw(S, 0);

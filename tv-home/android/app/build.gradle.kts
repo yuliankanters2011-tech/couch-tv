@@ -103,7 +103,7 @@ abstract class BundleTvWeb : DefaultTask() {
     @get:InputFile
     abstract val configJson: RegularFileProperty
 
-    /** on-tv/web: the phone's Home settings page (setup.html, shim.js), served by PhoneServer.kt with no computer. */
+    /** on-tv/web: the phone's pages (Home settings setup.html, the remote remote.html, the design page send.html, shim.js), served by PhoneServer.kt with no computer. */
     @get:InputDirectory
     abstract val phonePage: DirectoryProperty
 
@@ -126,7 +126,7 @@ abstract class BundleTvWeb : DefaultTask() {
             if (rel.startsWith("loop/") && (!rel.endsWith(".jpg") || rel.contains("/."))) return@forEach   // and never a run's .staging-<pid>/
             f.copyTo(File(dest, rel), overwrite = true)
         }
-        for (n in listOf("setup.html", "shim.js")) File(phonePage.get().asFile, n).copyTo(File(out, "www/ontv/" + n), overwrite = true)
+        for (n in listOf("setup.html", "remote.html", "send.html", "shim.js")) File(phonePage.get().asFile, n).copyTo(File(out, "www/ontv/" + n), overwrite = true)
         File(dest, "config.js").writeText("window.COUCH_CONFIG = " + JsonOutput.toJson(publicConfig(configJson.get().asFile)) + ";\n")
     }
 

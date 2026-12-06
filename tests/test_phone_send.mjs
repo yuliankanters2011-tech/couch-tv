@@ -204,7 +204,7 @@ const ID = "AbCdEfGhIjKlMnOpQrStUv";
 const appjs = fs.readFileSync(path.join(root, "tv-home/web/app.js"), "utf8");
 ok(!appjs.includes('label: "Get a design from your phone"'), "this fork has no phone inbox row: a design comes from the linked account or by typing its code");
 ok(/function lookInInbox[\s\S]{0,200}!inboxShown\(\)/.test(appjs), "it asks only while its screen is open");
-ok(/function closeSettings\(\) \{\s*stopInbox\(\);/.test(appjs), "closing Home settings stops it");
+ok(/function closeSettings\(\) \{[^}]{0,300}stopInbox\(\);/.test(appjs), "closing Home settings stops it");   // (the QR for the phone's pages is closed first)
 ok(/takeInbox\(mine\.id\)[\s\S]{0,400}getDesignByCode\(code\)/.test(appjs), "a code from the inbox goes through Use this design? like a typed one");
 ok(/takeInbox\(mine\.id\)\.then\(function \(code\) \{[\s\S]{0,300}if \(code\) \{[\s\S]{0,200}getDesignByCode\(code\);\s*return;/.test(appjs), "a code that comes back after the screen closed is still got");
 const ask = fs.readFileSync(path.join(root, "tv-home/web/ask.js"), "utf8");

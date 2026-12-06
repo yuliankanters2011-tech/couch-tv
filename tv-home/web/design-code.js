@@ -789,6 +789,18 @@
       return d;
     });
   }
+  // ---- The phone, over the home network (this fork): a design handed to this TV by its own small server ----
+  // PhoneServer.kt (POST /api/design, the phone's /send page) hands the text to tv.phoneDesign. It is what a design
+  // store answers a fetch with ({"design": ..., "home": ...}), or a file the phone holds: untrusted like any answer,
+  // so accept() and readHome() check it. Nothing is fetched here, so this works with the TV offline.
+  function fromPhone(text) {
+    var d = accept(text);
+    if (!d) return null;
+    arrived(d);
+    var j = parse(text);
+    holdHome(readHome(j.home));
+    return d;
+  }
   // ---- Couch TV Setup: the design code it brought (setup-app make_home, --es design_code) ----
   // The app holds it (AccountLink.kt) until the page has fetched it here, through get() like a typed code:
   // "Use this design?" first, the home pack with it. Only a whole CTV1 code is taken (no short code ever
@@ -984,7 +996,7 @@
   }
 
   window.CouchDesignCode = { base: base, netFail: netFail, WHY: WHY, readCode: readCode, checkCode: checkCode, get: get, kept: kept, forget: forget, accept: accept, lockImages: lockImages, mediaSources: mediaSources,
-    openInbox: openInbox, takeInbox: takeInbox, tvReport: tvReport, fromSetup: fromSetup, linked: linked, unlink: unlink,
+    openInbox: openInbox, takeInbox: takeInbox, tvReport: tvReport, fromSetup: fromSetup, fromPhone: fromPhone, linked: linked, unlink: unlink,
     readInboxAnswer: readInboxAnswer, inboxDelay: inboxDelay, INBOX_WEEK: INBOX_WEEK, INBOX_AWAY: INBOX_AWAY, snapshot: snapshot, holdUndo: holdUndo, undoHeld: undoHeld, undoFresh: undoFresh, undoNew: undoNew, dropUndo: dropUndo,
     readHome: readHome, holdHome: holdHome, takeHome: takeHome, takeHeldKeys: takeHeldKeys, readInboxDrop: function (j) { return !!j && typeof j === "object" && j.drop_keys === true; }, mergeHome: mergeHome, stable: stable, planV2: planV2, placeOf: placeOf, detail: detail, planWidgets: planWidgets, fromAccount: fromAccount, photoOf: photoOf, wifiFromAccount: wifiFromAccount };
 })();

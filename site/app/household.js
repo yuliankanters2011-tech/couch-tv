@@ -1,6 +1,7 @@
 // The household's own details: the people of the house, the town for the weather, the guest Wi-Fi and
-// the photo albums. They are kept with the account and go to a TV together with the next design sent
-// to it (a TV can be set to not get them, under TV's).
+// the photo albums. They are kept with the account. A linked TV asks for them itself when it wakes or
+// comes to the front (docs/CLOUD.md, GET /v1/tv/home), and they go with the next design sent to it too
+// (a TV can be set to not get them, under TV's).
 (function () {
   "use strict";
   var API = window.CouchAPI, UI = window.CouchUI, h = UI.h, clear = UI.clear;
@@ -44,11 +45,11 @@
       var el = root.querySelector(".hh-state");
       if (el) { el.textContent = "Opgeslagen (versie " + r.rev + ")"; el.className = "hh-state"; }
       if (btn) btn.disabled = false;
-      UI.toast("Opgeslagen. Deze gegevens gaan mee met het volgende ontwerp dat je naar een TV stuurt.");
+      UI.toast("Opgeslagen. Je gekoppelde TV's nemen dit over zodra ze wakker worden of vooraan komen.");
     }).catch(function (e) { if (btn) btn.disabled = false; UI.toast(e.message, "err"); });
   }
   function wipe() {
-    if (!window.confirm("Alle huishoudgegevens wissen? Mensen, plaats, gast-wifi en de koppeling met je foto's verdwijnen dan van je TV's zodra je daar een ontwerp naartoe stuurt. De foto's zelf blijven in je albums staan.")) return;
+    if (!window.confirm("Alle huishoudgegevens wissen? Mensen, plaats, gast-wifi en de koppeling met je foto's verdwijnen dan van je gekoppelde TV's zodra die wakker worden of vooraan komen. De foto's zelf blijven in je albums staan.")) return;
     API.wipeHome().then(function (r) {
       S.people = [];
       S.town = null;
@@ -223,7 +224,7 @@
     clear(root);
     root.appendChild(h("div", "page", null, [
       h("header", "pagehead", null, [h("h1", null, { text: "Huishouden" }),
-        h("p", null, { text: "De gegevens van je huishouden. Ze staan bij je account en gaan naar een TV mee met het ontwerp dat je daar naartoe stuurt." })]),
+        h("p", null, { text: "De gegevens van je huishouden. Ze staan bij je account. Een gekoppelde TV haalt ze zelf op zodra hij wakker wordt of vooraan komt, en ze gaan ook mee met het ontwerp dat je naar een TV stuurt. Op de TV zelf stel je ze in via de pagina van de TV op je telefoon." })]),
       S.wiped ? h("p", "warn", { text: "De huishoudgegevens zijn gewist. Vul ze opnieuw in en sla ze op." }) : null,
       h("div", "cols", null, [peopleCard(), townCard(), wifiCard()]),
       albumsCard(),

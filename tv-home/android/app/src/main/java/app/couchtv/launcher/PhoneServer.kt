@@ -52,6 +52,17 @@ class PhoneServer(private val host: Host, val auth: PhoneAuth, port: Int) : Nano
         fun ha(method: String, path: String, query: Map<String, String>, body: String, hostHeader: String?, port: Int): HaPhone.Reply? = null
         /** An installed app's icon as a PNG, for the phone page's apps card (Widgets on your screen), or null. */
         fun appIcon(pkg: String): ByteArray? = null
+        /**
+         * The phone's remote (/remote, remote.html): one key press, by name (up, down, left, right, ok, back, home,
+         * menu, play, pause, playpause, next, prev), held or tapped. True when the TV took it.
+         */
+        fun key(name: String, hold: Boolean): Boolean = false
+        /** The TV's apps for the phone's remote: [{package, label}]. */
+        fun apps(): org.json.JSONArray = org.json.JSONArray()
+        /** Opens an app by its package name. */
+        fun launch(pkg: String): Boolean = false
+        /** The TV's volume from the phone's remote: "up", "down" or "mute". */
+        fun volume(action: String): Boolean = false
     }
 
     class Refused(val status: Int, message: String) : Exception(message)
@@ -82,6 +93,9 @@ class PhoneServer(private val host: Host, val auth: PhoneAuth, port: Int) : Nano
             // Widgets on your screen draws each widget with the home's own widget files (and the catalogue's app icons)
             KIT.matches(uri) -> asset("www" + uri, if (uri.endsWith(".css")) "text/css" else if (uri.endsWith(".png")) "image/png" else "application/javascript")
             uri == "/setup" || uri == "/setup/" -> asset("www/ontv/setup.html", "text/html; charset=utf-8")
+            // the phone's remote and the page that sends a design to this TV, both on the same pairing
+            uri == "/remote" || uri == "/remote/" -> asset("www/ontv/remote.html", "text/html; charset=utf-8")
+            uri == "/send" || uri == "/send/" -> asset("www/ontv/send.html", "text/html; charset=utf-8")
             uri == "/ontv/shim.js" -> asset("www/ontv/shim.js", "application/javascript")
             uri == "/ha" || uri.startsWith("/ha/") -> ha(s)
             else -> newFixedLengthResponse(Response.Status.NOT_FOUND, "text/plain", "Not found")
@@ -147,6 +161,7 @@ class PhoneServer(private val host: Host, val auth: PhoneAuth, port: Int) : Nano
         val photoGet = m == Method.GET && path.startsWith("/api/photo/")
         if (!auth.valid(tokenOf(s, photoGet))) throw Refused(401, "pair this phone first: open this page on your phone and type the code from the TV")
         if (m == Method.POST && path == "/api/photos") return addPhoto(s)
+        if (m == Method.POST && path == "/api/design") return design(s)
         if (m == Method.GET && path.startsWith("/api/appicon/")) {
             val pkg = path.removePrefix("/api/appicon/")
             if (!PKG.matches(pkg)) throw Refused(400, "no such app")
@@ -199,11 +214,45 @@ class PhoneServer(private val host: Host, val auth: PhoneAuth, port: Int) : Nano
                 json(200, ok().put("people", r.optJSONArray("people") ?: org.json.JSONArray()))
             }
             "GET /api/home" -> json(200, ok(host.homeState()).put("fire_tv", false).put("watch", false))
+            // the phone's remote (/remote): keys by name, the TV's apps, the volume
+            "POST /api/key" -> {
+                val name = b.opt("key") as? String ?: throw Refused(400, "key is required")
+                if (name !in KEYS) throw Refused(400, "That key is not on the remote.")
+                json(200, ok().put("sent", host.key(name, b.optBoolean("hold", false))))
+            }
+            "GET /api/apps" -> json(200, ok().put("apps", host.apps()))
+            "POST /api/launch" -> {
+                val pkg = (b.opt("app") as? String) ?: (b.opt("package") as? String) ?: throw Refused(400, "app is required")
+                if (!PKG.matches(pkg)) throw Refused(400, "no such app")
+                if (!host.launch(pkg)) throw Refused(404, "That app is not on the TV any more.")
+                json(200, ok())
+            }
+            "POST /api/volume" -> {
+                val a = b.opt("action") as? String ?: throw Refused(400, "action is required")
+                if (a !in VOLUME) throw Refused(400, "action must be up, down or mute")
+                json(200, ok().put("changed", host.volume(a)))
+            }
             // the phones paired with this TV, and forgetting them all (each then needs the code from the TV again)
             "GET /api/phones" -> json(200, ok().put("phones", auth.phoneCount()))
             "POST /api/phones/forget" -> { auth.forgetAll(); json(200, ok().put("phones", 0)) }
             else -> json(404, err("no such endpoint: $m $path"))
         }
+    }
+
+    /**
+     * A design from the phone (the /send page): {"text": ...} is what a design store answers a fetch with
+     * ({"design": ..., "home": ...}), at most 1.4 MB. It is handed to the home page as it came: the page checks it
+     * (design-code.js) and asks "Use this design?" on the TV first, like a design got by code. Nothing is stored here.
+     */
+    private fun design(s: IHTTPSession): Response {
+        val b = readJson(s, MAX_DESIGN)
+        val text = b.opt("text") as? String ?: throw Refused(400, "text is required")
+        if (text.isEmpty()) throw Refused(400, "text is required")
+        if (text.length > MAX_DESIGN) throw Refused(413, "That design is too big.")
+        val r = host.page("window.tv && tv.phoneDesign ? tv.phoneDesign(" + JSONObject.quote(text) + ") : null")
+            ?: throw Refused(503, "Open the Couch TV home on the TV first, then send the design again.")
+        if (!r.optBoolean("ok")) throw Refused(400, r.optString("error", "That design could not be used."))
+        return json(200, ok())
     }
 
     /** One photo: the picture itself is the body (up to 25 MB), read as a stream into a file, never into memory. */
@@ -358,15 +407,22 @@ class PhoneServer(private val host: Host, val auth: PhoneAuth, port: Int) : Nano
             409 -> "Conflict"; 413 -> "Payload Too Large"; 415 -> "Unsupported Media Type"; 429 -> "Too Many Requests"; 503 -> "Service Unavailable"; else -> "Status" }
     }
 
-    /** For the home's Home settings QR and Hold OK, Edit on your phone (MainActivity's TV.phoneLink). */
-    fun link(address: String?): JSONObject? {
+    /** For the home's Home settings QR and Hold OK, Edit on your phone (MainActivity's TV.phoneLink); the remote's and
+     *  the design page's own QRs ask for their own page (TV.phoneRemoteLink, TV.phoneDesignLink). */
+    fun link(address: String?, page: String = "/setup"): JSONObject? {
         if (address == null || !wasStarted() || auth.lockedFor() > 0) return null   // locked: no QR with a dead code
-        return JSONObject().put("url", "http://$address:$listeningPort/setup#pin=" + auth.pinForQr()).put("pin_expires_in", auth.pinSecondsLeft())
+        val p = if (page in LINKS) page else "/setup"
+        return JSONObject().put("url", "http://$address:$listeningPort$p#pin=" + auth.pinForQr()).put("pin_expires_in", auth.pinSecondsLeft())
     }
 
     companion object {
         const val PORT = 5400
         const val MAX_UPLOAD = 25L * 1024 * 1024
+        /** A design from the phone: a design store's own limit is 512 kB for the design and 600 kB for the household. */
+        const val MAX_DESIGN = 1400 * 1024
+        private val LINKS = setOf("/setup", "/remote", "/send")
+        private val KEYS = setOf("up", "down", "left", "right", "ok", "back", "home", "menu", "play", "pause", "playpause", "next", "prev")
+        private val VOLUME = setOf("up", "down", "mute")
         private val PATCH_KEYS = setOf("place")
         private val PEOPLE_OPS = mapOf("add" to setOf("op", "name"), "rename" to setOf("op", "id", "name"),
             "remove" to setOf("op", "id"), "move" to setOf("op", "id", "by"))

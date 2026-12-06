@@ -67,6 +67,7 @@ class MainActivity : Activity() {
     private val main = Handler(Looper.getMainLooper())
     private val io = Executors.newSingleThreadExecutor()
     private val inboxBusy = java.util.concurrent.atomic.AtomicBoolean(false)   // one look at the account's TV inbox at a time
+    private val homeBusy = java.util.concurrent.atomic.AtomicBoolean(false)    // one look at the account's household details at a time
     private val linkBusy = java.util.concurrent.atomic.AtomicBoolean(false)    // one link start or poll at a time
     private val banners = ConcurrentHashMap<String, ByteArray>()
     private val icons = ConcurrentHashMap<String, ByteArray>()
@@ -558,11 +559,86 @@ class MainActivity : Activity() {
             a.main.post { a.js("window.tv && tv.phonePage && tv.phonePage('code', " + JSONObject.quote(code) + ")") }
         }
         override fun tmpDir(): java.io.File = app.cacheDir
+        // the phone's remote (on-tv/web/remote.html): keys, the TV's apps, the volume
+        override fun key(name: String, hold: Boolean): Boolean = shown?.get()?.let { it.phoneKey(name, hold) } ?: false
+        override fun apps(): org.json.JSONArray = shown?.get()?.appsJson() ?: org.json.JSONArray()
+        override fun launch(pkg: String): Boolean {
+            val a = shown?.get() ?: return false
+            // is it on this TV? (asked here, so the phone is told at once); opened on the main thread
+            val known = pkg == "com.android.tv.settings" || pkg.startsWith(FireWatch.AMAZON_SETTINGS_PKG) ||
+                a.packageManager.getLeanbackLaunchIntentForPackage(pkg) != null || a.packageManager.getLaunchIntentForPackage(pkg) != null
+            if (!known) return false
+            a.main.post { a.launchPackage(pkg) }
+            return true
+        }
+        override fun volume(action: String): Boolean = shown?.get()?.phoneVolume(action) ?: false
         // smart home set up from a phone on this same server (HaPhone.kt): no second server, no second port
         override fun ha(method: String, path: String, query: Map<String, String>, body: String, hostHeader: String?, port: Int) =
             HaPhone.handle(app, method, path, query, body, hostHeader, port) { name ->
                 runCatching { app.assets.open("www/tv/" + name).use { it.readBytes() } }.getOrNull()
             }
+    }
+
+    // ---------------------------------------------------------------- the phone's remote (PhoneServer.kt, /remote)
+
+    private val PHONE_KEYS = mapOf(
+        "up" to KeyEvent.KEYCODE_DPAD_UP, "down" to KeyEvent.KEYCODE_DPAD_DOWN, "left" to KeyEvent.KEYCODE_DPAD_LEFT, "right" to KeyEvent.KEYCODE_DPAD_RIGHT,
+        "ok" to KeyEvent.KEYCODE_DPAD_CENTER, "back" to KeyEvent.KEYCODE_BACK, "menu" to KeyEvent.KEYCODE_SETTINGS)
+    private val PHONE_MEDIA = mapOf(
+        "play" to KeyEvent.KEYCODE_MEDIA_PLAY, "pause" to KeyEvent.KEYCODE_MEDIA_PAUSE, "playpause" to KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,
+        "next" to KeyEvent.KEYCODE_MEDIA_NEXT, "prev" to KeyEvent.KEYCODE_MEDIA_PREVIOUS)
+
+    /**
+     * One key press from the phone's remote. The home's own keys are handed to the page the way the TV's own remote
+     * hands them over (dispatchKeyEvent), so the arrows, OK, Back and the gear key do what they do on the remote;
+     * Home opens the home (the Home intent, as the TV's own Home button does). Media keys go to whatever is playing
+     * (Android's own media key dispatch), also while another app is in front. No ADB and no computer: in another app
+     * the arrows do nothing, because an app may not press keys for another app.
+     */
+    private fun phoneKey(name: String, hold: Boolean): Boolean {
+        PHONE_MEDIA[name]?.let { code ->
+            return try {
+                val am = getSystemService(AUDIO_SERVICE) as android.media.AudioManager
+                val t = android.os.SystemClock.uptimeMillis()
+                am.dispatchMediaKeyEvent(KeyEvent(t, t, KeyEvent.ACTION_DOWN, code, 0))
+                am.dispatchMediaKeyEvent(KeyEvent(t, t, KeyEvent.ACTION_UP, code, 0))
+                true
+            } catch (e: Exception) { false }
+        }
+        if (name == "home") return start(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME))
+        val code = PHONE_KEYS[name] ?: return false
+        main.post {
+            val t = android.os.SystemClock.uptimeMillis()
+            dispatchKeyEvent(KeyEvent(t, t, KeyEvent.ACTION_DOWN, code, 0))
+            if (!hold) { dispatchKeyEvent(KeyEvent(t, android.os.SystemClock.uptimeMillis(), KeyEvent.ACTION_UP, code, 0)); return@post }
+            // A held key repeats on the TV's own remote, and the page takes the second down with no up between as "held"
+            // (hold OK picks an app up, a held arrow keeps moving). Back held is a design's way out after about 5 s, so it never repeats here.
+            if (code != KeyEvent.KEYCODE_BACK) for (i in 1..5) main.postDelayed({
+                dispatchKeyEvent(KeyEvent(t, android.os.SystemClock.uptimeMillis(), KeyEvent.ACTION_DOWN, code, i))
+            }, i * 130L)
+            main.postDelayed({ dispatchKeyEvent(KeyEvent(t, android.os.SystemClock.uptimeMillis(), KeyEvent.ACTION_UP, code, 0)) }, if (code == KeyEvent.KEYCODE_BACK) 700L else 6 * 130L)
+        }
+        return true
+    }
+
+    /** The TV's volume from the phone's remote: up, down or mute (the TV's own volume bar shows). */
+    private fun phoneVolume(action: String): Boolean = try {
+        val am = getSystemService(AUDIO_SERVICE) as android.media.AudioManager
+        val stream = android.media.AudioManager.STREAM_MUSIC
+        when (action) {
+            "up" -> am.adjustStreamVolume(stream, android.media.AudioManager.ADJUST_RAISE, android.media.AudioManager.FLAG_SHOW_UI)
+            "down" -> am.adjustStreamVolume(stream, android.media.AudioManager.ADJUST_LOWER, android.media.AudioManager.FLAG_SHOW_UI)
+            "mute" -> am.adjustStreamVolume(stream, android.media.AudioManager.ADJUST_TOGGLE_MUTE, android.media.AudioManager.FLAG_SHOW_UI)
+            else -> return false
+        }
+        true
+    } catch (e: Exception) { false }
+
+    /** The TV's apps for the phone's remote: [{package, label}]. */
+    private fun appsJson(): JSONArray {
+        val out = JSONArray()
+        for ((ri, label) in appList()) out.put(JSONObject().put("package", ri.activityInfo.packageName).put("label", label))
+        return out
     }
 
     private fun connect() {
@@ -957,6 +1033,14 @@ class MainActivity : Activity() {
         @JavascriptInterface
         fun phoneLink(): String = phone?.link(PhoneServer.lanAddress())?.toString() ?: "null"
 
+        /** The phone's remote on this TV (PhoneServer.kt, /remote) and the page that sends a design to it (/send):
+         *  each page's own address with the pairing code, for their QRs in Home settings. "null": no page here. */
+        @JavascriptInterface
+        fun phoneRemoteLink(): String = phone?.link(PhoneServer.lanAddress(), "/remote")?.toString() ?: "null"
+
+        @JavascriptInterface
+        fun phoneDesignLink(): String = phone?.link(PhoneServer.lanAddress(), "/send")?.toString() ?: "null"
+
         /** Opens an http(s) web link in the TV's browser (used by custom cards with a url). */
         @JavascriptInterface
         fun openUrl(url: String): Boolean {
@@ -1172,6 +1256,31 @@ class MainActivity : Activity() {
             io.execute {
                 val r = try { AccountLink.inbox(kv) } catch (e: Exception) { org.json.JSONObject().put("state", "error") } finally { inboxBusy.set(false) }
                 main.post { js("window.tv && tv.accountInbox && tv.accountInbox(" + JSONObject.quote(r.toString()) + ")") }
+            }
+            return true
+        }
+
+        // The household's details from the account (AccountLink.home, this fork's GET /v1/tv/home): the town, the
+        // people and the guest Wi-Fi the owner keeps on the site, asked when the home comes to the front, so a change
+        // made there is on this TV within minutes. The link never reaches the page; the answer comes back through
+        // tv.accountHome, which checks the pack and says it took it. False: no link, or a look is running.
+        @JavascriptInterface
+        fun accountHome(): Boolean {
+            val kv = AccountLink.kv(this@MainActivity)
+            if (!AccountLink.linked(kv) || !homeBusy.compareAndSet(false, true)) return false
+            io.execute {
+                val r = try { AccountLink.home(kv) } catch (e: Exception) { org.json.JSONObject().put("state", "error") } finally { homeBusy.set(false) }
+                // nothing new for this TV (it has this version of the details): no pack, no restart of the home
+                if (r.optString("state") != "ok" || !r.optBoolean("fresh", false)) return@execute
+                val rev = r.optLong("rev", -1)
+                main.post {
+                    val w = web
+                    // the home is not there to take it (another app in front, the page still starting): it is asked again next time
+                    if (!pageReady || w == null) return@post
+                    w.evaluateJavascript("window.tv && tv.accountHome ? tv.accountHome(" + JSONObject.quote(r.toString()) + ") : null") { v ->
+                        if (v != null && v.startsWith("{")) AccountLink.homeTaken(kv, rev)
+                    }
+                }
             }
             return true
         }

@@ -136,6 +136,22 @@ eq(r.status, 400, "the account cannot set the pack's version itself");
 r = await call("PUT", "/v1/account/home", { token, body: { home: "geen object" } });
 eq(r.status, 400, "home details that are not an object are refused");
 
+// ---- a linked TV asks for the household's details itself (GET /v1/tv/home): no design needed
+r = await call("GET", "/v1/tv/home", { token });
+eq(r.status, 401, "an account's session is not a TV's link (home)");
+r = await call("GET", "/v1/tv/home", { token: link });
+eq(r.status, 200, "the TV asks for the household's details");
+eq(r.json.rev, 2, "the version the account is at");
+ok(r.json.home && r.json.home.v === 1 && r.json.home.rev === 2 && typeof r.json.home.at === "string", "the pack carries the server's own three fields");
+eq(JSON.stringify(r.json.home.people), JSON.stringify([{ id: "p_abc123", name: "Ruby", kids: false, colour: "#ff8800", photo: null }]), "with the people");
+eq(r.json.home.town.name, "Dongen", "the town");
+eq(r.json.home.wifi.password, "geheim", "and the guest Wi-Fi");
+eq(Object.keys(r.json.home).sort().join(","), "at,people,rev,town,v,wifi", "and nothing else while the account has no photos or app order");
+r = await call("PUT", "/v1/account/home", { token, body: { home: homeInner } });
+eq(r.json.rev, 3, "a change on the site is a new version");
+r = await call("GET", "/v1/tv/home", { token: link });
+eq(r.json.rev, 3, "and the TV is told the new version at its next look");
+
 // ---- send the design to the TV; the TV's page fetches it with the code
 r = await call("POST", "/v1/account/tvs/" + tvId + "/send", { token, body: { design_id: designId } });
 eq(r.status, 201, "send the design to the TV");
@@ -150,7 +166,7 @@ eq(r.status, 200, "the TV's page fetches the design");
 ok(r.text.startsWith('{"design":') && r.text.endsWith("}"), "the answer is one JSON object");
 let got = JSON.parse(r.text);
 eq(JSON.stringify(got.design), designText, "the design is the one that was sent");
-ok(got.home && got.home.v === 1 && got.home.rev === 2, "the home pack comes with it (version 1, rev 2)");
+ok(got.home && got.home.v === 1 && got.home.rev === 3, "the home pack comes with it (version 1, rev 3)");
 eq(JSON.stringify(got.home.people), JSON.stringify([{ id: "p_abc123", name: "Ruby", kids: false, colour: "#ff8800", photo: null }]), "with the people");
 eq(got.home.town.name, "Dongen", "and the town");
 eq(got.home.wifi.password, "geheim", "and the guest Wi-Fi");
@@ -243,8 +259,15 @@ eq(got.home.photos.albums[0].photos.length, 2, "and both photos");
 ok(/^https:\/\//.test(got.home.photos.albums[0].photos[0].url) || /^http:\/\/127/.test(got.home.photos.albums[0].photos[0].url), "each with a signed link");
 r = await call("GET", "/v1/account/tvs", { token });
 eq(r.json.tvs[0].design_id, designId, "the TV remembers which design it gets");
+r = await call("GET", "/v1/tv/home", { token: link });
+eq(r.status, 200, "the TV asks for the household's details again");
+ok(r.json.home && r.json.home.photos && r.json.home.photos.albums.length === 1 && r.json.home.photos.albums[0].photos.length === 2, "the pack it gets holds the photo album");
 r = await call("PATCH", "/v1/account/tvs/" + tvId, { token, body: { settings: { photos: false, apps: { order: ["netflix", "youtube"] } } } });
 eq(r.status, 200, "this TV gets no photos, and its apps in a set order");
+r = await call("GET", "/v1/tv/home", { token: link });
+eq(r.json.home.photos, undefined, "the pack for that TV has no photos");
+ok(r.json.home.people && r.json.home.town, "but the people and the town");
+eq(JSON.stringify(r.json.home.tv), '{"apps":{"order":["netflix","youtube"]}}', "and this TV's own app order");
 r = await call("POST", "/v1/account/tvs/" + tvId + "/send", { token, body: {} });
 const code4 = r.json.send.code;
 r = await call("POST", "/v1/designs/fetch", { body: { code: code4 } });
@@ -253,6 +276,9 @@ eq(got.home.photos, undefined, "the pack for that TV has no photos");
 ok(got.home.people && got.home.town, "but the people and the town");
 eq(JSON.stringify(got.home.tv), '{"apps":{"order":["netflix","youtube"]}}', "and this TV's own app order");
 r = await call("PATCH", "/v1/account/tvs/" + tvId, { token, body: { settings: { home: false } } });
+r = await call("GET", "/v1/tv/home", { token: link });
+eq(r.json.home, null, "a TV that gets no household details is given none when it asks");
+eq(r.json.rev, 3, "but is told which version the account is at");
 r = await call("POST", "/v1/account/tvs/" + tvId + "/send", { token, body: {} });
 const code5 = r.json.send.code;
 r = await call("POST", "/v1/designs/fetch", { body: { code: code5 } });
@@ -300,7 +326,9 @@ r = await call("POST", "/v1/account/tvs/" + tvId + "/send", { token, body: { des
 const code2 = r.json.send.code;
 r = await call("POST", "/v1/designs/fetch", { body: { code: code2 } });
 got = JSON.parse(r.text);
-ok(got.home && got.home.wipe === true && got.home.rev === 3, "the next send tells the TV to forget the account's details");
+ok(got.home && got.home.wipe === true && got.home.rev === 4, "the next send tells the TV to forget the account's details");
+r = await call("GET", "/v1/tv/home", { token: link });
+ok(r.json.home && r.json.home.wipe === true && r.json.home.rev === 4 && r.json.home.people === undefined, "and a TV that asks for them is told the same");
 
 // ---- the TV unlinks itself; the account can remove it too
 r = await call("POST", "/v1/tv/leave", { token: link });

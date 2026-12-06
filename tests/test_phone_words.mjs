@@ -39,6 +39,29 @@ ok(mx.length > 30 && mx.every((en) => WORDS[en]["es-MX"] !== WORDS[en].es), "es-
 ok(mx.some((en) => /celular/.test(WORDS[en]["es-MX"])), "es-MX says celular");
 ok(!keys.some((en) => /celular/.test(WORDS[en].es)), "Spain's Spanish never says celular");
 
+// a translation is never translated again: a line with gaps ("{n} of {total}") matches any text with " of " in it,
+// so a Dutch line that came back in ("Controleer of het...") would turn into "Controleer van het..."
+{
+  const mem = {};
+  const box = { window: {}, location: { search: "", hash: "" }, navigator: { languages: ["en"], language: "en" },
+    localStorage: { getItem: (k) => (k in mem ? mem[k] : null), setItem: (k, v) => { mem[k] = String(v); }, removeItem: (k) => { delete mem[k]; } },
+    document: { currentScript: null, body: null, addEventListener() {}, documentElement: { getAttribute() { return null; }, setAttribute() {} } } };
+  box.window = box;
+  vm.runInNewContext(src, box);
+  const P = box.window.PhoneWords, twice = [];
+  let checked = 0;
+  for (const l of P.langs) for (const en of keys) {
+    if (/\{|<b>/.test(en)) continue;
+    const t = P.inLang(l, en);
+    if (t == null) continue;
+    checked++;
+    if (P.inLang(l, t) != null) twice.push(l + ": " + en);
+  }
+  ok(checked > 5000 && twice.length === 0, "a translation is never translated again (" + checked + " lines): " + twice.slice(0, 3).join(" | "));
+  const nl = P.inLang("nl", "That design could not be read. Check that it is a design from your account.");
+  ok(nl === "Dat ontwerp kon niet worden gelezen. Controleer of het een ontwerp uit je account is." && P.inLang("nl", nl) === null, "the TV's reason in Dutch stays Dutch");
+}
+
 // every English line on the pages is in the table (or is a name that stays as it is)
 const KEEP = /^(Claude \(Anthropic\)|Google Gemini|Groq|Mistral|OpenAI|Philips Hue|Apple Home|Amazon Alexa|Home Assistant|homeassistant\.local:8123|Tuya, Smart Life, Arlec Grid Connect, Deta)$/;
 function pageLines(html) {
@@ -49,7 +72,7 @@ function pageLines(html) {
   return [...out];
 }
 const inBlock = (t) => keys.some((en) => /<b>/.test(en) && en.replace(/<\/?b>/g, "").includes(t));
-for (const f of ["on-tv/web/setup.html", "tv-home/web/ha-phone.html"]) {
+for (const f of ["on-tv/web/setup.html", "tv-home/web/ha-phone.html", "on-tv/web/remote.html", "on-tv/web/send.html"]) {
   const miss = pageLines(read(f)).filter((t) => !WORDS[t] && !KEEP.test(t) && !inBlock(t));
   ok(miss.length === 0, f + ": every line has its words: " + miss.slice(0, 6).join(" | "));
 }
@@ -58,6 +81,10 @@ for (const s of ["Pair this phone", "Type the 6 digit code shown on the TV.", "S
 // the pages load the files, and the servers hand them out
 ok(/<script src="\/tv\/caps-words\.js"><\/script>\s*<script src="\/tv\/phone-words\.js"><\/script>/.test(read("on-tv/web/setup.html")), "setup.html loads the word files from /tv/");
 ok(/PhoneWords\.set\(j\.settings && j\.settings\.lang\)/.test(read("on-tv/web/setup.html")), "setup.html follows the TV's Home settings language");
+for (const f of ["on-tv/web/remote.html", "on-tv/web/send.html"]) {
+  ok(/<script src="\/ontv\/shim\.js"><\/script>\s*<script src="\/tv\/phone-words\.js"><\/script>/.test(read(f)), f + " loads the pairing shim and the word file");
+  ok(/PhoneWords\.set\(j\.settings && j\.settings\.lang\)/.test(read(f)), f + " follows the TV's Home settings language");
+}
 ok(/<script src="caps-words\.js"><\/script>\s*<script src="phone-words\.js"><\/script>/.test(read("tv-home/web/ha-phone.html")), "ha-phone.html loads the word files");
 ok(/"GET \/ha\/phone-words\.js", "GET \/ha\/caps-words\.js"/.test(read("tv-home/android/shared/java/app/couchtv/ha/HaPhone.kt")), "the TV's /ha server hands them out");
 ok(/\/ha\/phone-words\.js/.test(read("bridge/haphone.py")) && /\/ha\/caps-words\.js/.test(read("bridge/haphone.py")), "the home computer's /ha hands them out");
@@ -92,9 +119,10 @@ ok(wrongLines.length === 0, "every line in every language, no dashes, no markup,
 // strings the page code itself passes to w('...'), shows with textContent = '...' or hands to showPairing('...'): each is a key in the table
 // (a renamed English line whose call site was missed shows English in every language), and none says can't, cannot or not possible
 const unq = (t) => t.replace(/\\'/g, "'");
-for (const f of ["on-tv/web/shim.js", "on-tv/web/setup.html"]) {
+// (this fork: the phone's remote and the page that sends a design show only lines from the table too)
+for (const f of ["on-tv/web/shim.js", "on-tv/web/setup.html", "on-tv/web/remote.html", "on-tv/web/send.html"]) {
   const code = read(f), found = new Set(), viaW = new Set();
-  for (const re of [/\bw\('((?:[^'\\]|\\.)*)'\)/g, /textContent = '((?:[^'\\]|\\.)*)'/g, /showPairing\('((?:[^'\\]|\\.)*)'\)/g]) for (const m of code.matchAll(re)) { found.add(unq(m[1])); if (re.source.startsWith("\\bw") || f.endsWith("shim.js")) viaW.add(unq(m[1])); }
+  for (const re of [/\bw\('((?:[^'\\]|\\.)*)'\)/g, /textContent = '((?:[^'\\]|\\.)*)'/g, /showPairing\('((?:[^'\\]|\\.)*)'\)/g]) for (const m of code.matchAll(re)) { found.add(unq(m[1])); if (re.source.startsWith("\\bw") || f.endsWith("shim.js") || f.endsWith("remote.html") || f.endsWith("send.html")) viaW.add(unq(m[1])); }
   const absent = [...viaW].filter((t) => /[A-Za-z]{3}/.test(t) && !WORDS[t] && !KEEP.test(t) && !/^[a-z-]+$/.test(t) && !/\{[^}]*;/.test(t));
   ok(absent.length === 0, f + ": every string the code passes is in the table: " + absent.slice(0, 5).join(" | "));
   const banned = [...found].filter((t) => /can't|can\u2019t|cannot|not possible|not supported|will not/i.test(t));
