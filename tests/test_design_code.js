@@ -193,4 +193,41 @@ sb.C.get("abcde-fghjk").then((got) => {
     assert.deepStrictEqual(Object.keys(sent), ["code"], "nothing to say: only the code");
     delete sb.sandbox.TVOS;
   });
+
+// ---- this fork: a design handed over by the phone on the home network (PhoneServer.kt, tv.phoneDesign) ----
+// Nothing is fetched: the text is what the phone holds (a design file from the site app, or a store's answer).
+// It is checked like any answer, it always means the TV asks first, and the household's details in it are held.
+{
+  const { C: P, mem: m } = load("", { design_store: "" });
+  const design = { v: 1, background: { colour: "#16202e", image: "javascript:alert(1)" }, look: { accent: "#ffb454" }, objects: [{ id: "klok", type: "widget", kind: "clock" }] };
+  const home = { v: 1, rev: 4, at: "2026-12-06T10:00:00.000Z", people: [{ id: "p_abcdef12", name: "Sam", kids: true }, { id: "bad", name: "x" }],
+    town: { name: "Dongen", lat: 51.62, lon: 4.94 }, wifi: { name: "Gast", password: "geheim" } };
+  // what was answered to before never lets a design skip the question
+  m["couchtv.design.ok"] = "abc"; m["couchtv.design.no"] = "def"; m["couchtv.design.off"] = "1";
+  const d = P.fromPhone(JSON.stringify({ design: design, home: home }));
+  assert.ok(d && d.v === 1 && d.objects.length === 1, "the design is taken");
+  assert.strictEqual(d.background.image, undefined, "a picture that is not a JPEG is left out");
+  assert.ok(!("couchtv.design.ok" in m) && !("couchtv.design.no" in m) && !("couchtv.design.off" in m), "the TV asks first, whatever it said before");
+  assert.deepStrictEqual(JSON.parse(m["couchtv.design.fetched"]).design, d, "it waits in this TV's store for the home to start again");
+  const held = JSON.parse(m["couchtv.home.pack"]);
+  assert.strictEqual(held.rev, 4);
+  assert.deepStrictEqual(held.people, [{ id: "p_abcdef12", name: "Sam", kids: true, colour: null, photo: null }], "the household's people, checked");
+  assert.deepStrictEqual(held.town, { name: "Dongen", lat: 51.62, lon: 4.94 });
+  assert.deepStrictEqual(held.wifi, { name: "Gast", password: "geheim" });
+  // the file the site app's Download gives: the design alone
+  const { C: Q, mem: q } = load("", { design_store: "" });
+  assert.ok(Q.fromPhone(JSON.stringify({ design: design })), "a design on its own");
+  assert.ok(!("couchtv.home.pack" in q), "no household's details in it: nothing is held");
+  // nothing that is not a design: nothing is kept, nothing of the household either
+  for (const bad of ["", "nonsense", "[]", "{}", "null", "42", JSON.stringify({ design: "x" }), JSON.stringify({ design: [1, 2] }), JSON.stringify({ home: home }),
+    JSON.stringify({ design: design, home: { v: 1, rev: -1 } }), "x".repeat(4000001)]) {
+    const { C: R, mem: r } = load("", { design_store: "" });
+    assert.strictEqual(R.fromPhone(bad), null, "not a design: " + String(bad).slice(0, 30));
+    assert.ok(!("couchtv.design.fetched" in r) && !("couchtv.home.pack" in r), "nothing kept: " + String(bad).slice(0, 30));
+  }
+  // a prototype key never reaches anything
+  const { C: X, mem: x } = load("", { design_store: "" });
+  const d2 = X.fromPhone('{"design":{"v":1,"__proto__":{"polluted":true},"objects":[]}}');
+  assert.ok(d2 && !({}).polluted && !("polluted" in d2), "no prototype is touched");
+}
 }).then(() => { console.log("design code tests passed"); }).catch((e) => { console.error(e); process.exit(1); });

@@ -6876,6 +6876,73 @@
     });
   }
 
+  // The phone's remote and the page that sends a design to this TV (this fork: PhoneServer.kt serves /remote and
+  // /send on this TV, asked through TV.phoneRemoteLink and TV.phoneDesignLink). Each row shows that page's QR with
+  // the pairing code and its address, the way the link screen does. The three pages share the one live code; it
+  // lasts three minutes, so the QR is made again before it runs out. Where the TV serves no such page, no row.
+  var PHONE_LINK = null;   // { box, timer, which: "remote" | "design" }
+  var PHONE_LINK_URL = /^http:\/\/([^\/#?]+)(\/(?:remote|send))#pin=(\d{6})$/;
+  function phoneLinkFor(which) {
+    if (MOCK || PREVIEW || STANDALONE || !OFFLINE || !TV) return null;
+    var fn = which === "remote" ? TV.phoneRemoteLink : which === "design" ? TV.phoneDesignLink : null;
+    if (typeof fn !== "function") return null;
+    var j = null;
+    try { j = JSON.parse(fn.call(TV) || "null"); } catch (e) { j = null; }
+    return j && typeof j.url === "string" && PHONE_LINK_URL.test(j.url) ? j : null;
+  }
+  function phoneLinkDraw() {
+    var L = PHONE_LINK;
+    if (!L || !L.box) return;
+    clearTimeout(L.timer);
+    var j = phoneLinkFor(L.which);
+    if (!j) { phoneLinkClose(); return; }   // the page is gone (a computer took over, the code is locked): never a dead QR
+    var box = L.box, col = document.createElement("div"), qr = document.createElement("div");
+    box.innerHTML = "";
+    col.setAttribute("style", "max-width:46rem");
+    var add = function (txt, css) { var n = document.createElement("div"); n.textContent = txt; n.setAttribute("style", css); col.appendChild(n); };
+    var say = "margin-top:1.25rem;font-size:1.75rem;line-height:2.375rem;color:rgba(255,255,255,0.82)";
+    var m = PHONE_LINK_URL.exec(j.url);
+    add(t(L.which === "remote" ? "phone_remote_title" : "phone_design_title"), "font-size:3rem;line-height:3.75rem;font-weight:700");
+    qr.setAttribute("style", "flex:none;padding:1.25rem;border-radius:1.5rem;background:#fff");
+    try { qr.appendChild(window.TVQR.svg(j.url, 420)); } catch (e) { qr.style.display = "none"; }
+    add(t("phone_link_how", { url: m[1] + m[2] }), say);
+    add(m[3].slice(0, 3) + " " + m[3].slice(3), "margin-top:1.5rem;font-size:4.5rem;line-height:5.5rem;font-weight:700;letter-spacing:0.08em;font-variant-numeric:tabular-nums");
+    add(t("phone_link_wait"), say);
+    add(t("link_tv_close"), "margin-top:1.5rem;font-size:1.4375rem;color:rgba(255,255,255,0.6)");
+    box.appendChild(qr);
+    box.appendChild(col);
+    var left = +j.pin_expires_in > 0 ? +j.pin_expires_in * 1000 - 20000 : 60000;
+    L.timer = setTimeout(phoneLinkDraw, Math.max(15000, left));
+  }
+  function phoneLinkKey(e) {
+    if (!PHONE_LINK) return;
+    e.preventDefault(); e.stopImmediatePropagation();
+    var k = e.key;
+    if (k === "Enter" || k === "Escape" || k === "Backspace" || k === "GoBack" || k === "BrowserBack" || e.keyCode === 23 || e.keyCode === 27 || e.keyCode === 8 || e.keyCode === 10009 || e.keyCode === 461) phoneLinkClose();
+  }
+  function openPhoneLink(which) {
+    if (PHONE_LINK || !phoneLinkFor(which)) return;
+    var box = document.createElement("div");
+    box.className = "link-tv";
+    box.setAttribute("role", "dialog");
+    box.setAttribute("style", "position:fixed;top:0;right:0;bottom:0;left:0;z-index:1000;display:flex;align-items:center;justify-content:center;gap:5rem;padding:5rem;background:#08090c;color:#fff;font-family:Inter, sans-serif");
+    document.body.appendChild(box);
+    PHONE_LINK = { box: box, timer: 0, which: which };
+    window.addEventListener("keydown", phoneLinkKey, true);
+    phoneLinkDraw();
+  }
+  function phoneLinkClose() {
+    var L = PHONE_LINK;
+    if (!L) return false;
+    clearTimeout(L.timer);
+    window.removeEventListener("keydown", phoneLinkKey, true);
+    if (L.box && L.box.parentNode) L.box.parentNode.removeChild(L.box);
+    PHONE_LINK = null;
+    if (zone === "settings") renderSettings();
+    else { startFocus(); paintFocus(); }
+    return true;
+  }
+
   function openSettings() {
     closeGear();
     zone = "settings";
@@ -6889,6 +6956,7 @@
   }
   // Closing starts the page again when anything changed, so the look, scenes and words all agree.
   function closeSettings() {
+    phoneLinkClose();   // a QR for the phone's remote or the design page goes with Home settings
     stopInbox();   // Get a design from your phone asks the store only while its screen is open
     if (SET.typing) stopTyping();
     if (SET.lift) dropRow();
@@ -7070,6 +7138,9 @@
     // no code is drawn where phoneQr() draws none (phoneLinkFn null, or no QR maker): then say where to go, never "scan the code"
     var noCode = !phoneLinkFn() || !window.TVQR;
     rows.push(info("phone-note", t("set_phone2_head"), "", t(noCode ? "set_phone2_sub_nocode" : "set_phone2_sub")));
+    // this fork: the TV's own pages for the phone, each with its QR and the pairing code
+    if (phoneLinkFor("remote")) rows.push({ kind: "action", key: "phone-remote", label: t("phone_remote_label"), sub: t("phone_remote_sub"), act: function () { openPhoneLink("remote"); } });
+    if (phoneLinkFor("design")) rows.push({ kind: "action", key: "phone-design", label: t("phone_design_label"), sub: t("phone_design_sub"), act: function () { openPhoneLink("design"); } });
     return rows;
   }
   // How the home is running (Home settings, This TV, Running). With no home computer, but a computer with Couch TV Setup looking
@@ -7435,6 +7506,20 @@
       if (zone === "settings") renderSettings();
     });
   }
+  // A design from the phone, over the home network (PhoneServer.kt POST /api/design, the phone's /send page). The
+  // text is what a design store answers a fetch with (or a design file the phone holds); design-code.js checks it
+  // (fromPhone). It is got like a typed code: designs go on, the home starts again and the TV's own
+  // "Use this design?" comes first. Answers {ok} for the phone, so it can say what went wrong.
+  function phoneDesign(text) {
+    try {
+      if (typeof CouchDesignCode === "undefined" || !CouchDesignCode.fromPhone) return { ok: false, error: "This TV cannot take a design this way." };
+      if (!CouchDesignCode.fromPhone(text)) return { ok: false, error: "That design could not be read. Check that it is a design from your account." };
+      setDesigner(true);   // sending a design is asking for one: it is on from now
+      if (LOOP) { ST.look = "night"; keep("tvhome.look", "night"); saveSettings(); }
+      setTimeout(restart, 600);   // it starts again and shows "Use this design?" first
+      return { ok: true };
+    } catch (e) { return { ok: false, error: "That design could not be used." }; }
+  }
   // Couch TV Setup brought the account's design code with it (AccountLink.kt, design-code.js fromSetup):
   // got at once, with no typing, the same way as a typed code. Setup is the person asking for their
   // account's design, so designs go on; the home starts again and "Use this design?" comes first, and
@@ -7520,6 +7605,7 @@
     ACCT_INBOX.manual = true;
     if (inboxAsk("now")) SET.msg = "Looking for your new design.";
     else { ACCT_INBOX.manual = false; SET.msg = INBOX_SAID.fail; }
+    accountHomeAsk("now");   // the same press also takes the household's details the account has now
   }
   var INBOX_SAID = {
     none: "Nothing new yet.",
@@ -7575,6 +7661,39 @@
       inboxPending(again ? { code: a.code, title: a.title || "", at: Date.now() } : null);
       if (ACCT_INBOX.shown) { ACCT_INBOX.shown = false; SET.msg = INBOX_SAID.fail; if (zone === "settings") renderSettings(); }
     });
+  }
+  // The household's details from the account, asked by the launcher with its link (AccountLink.home, this fork's
+  // GET /v1/tv/home): the town, the people and the guest Wi-Fi the owner keeps on the site. The pack is untrusted
+  // like one that comes with a design (design-code.js readHome). It is held and taken like that one: the account's
+  // people, town and Wi-Fi win, and the home starts again. Answers {ok} for the launcher, which then stops handing
+  // over this version.
+  function accountHomePack(raw) {
+    try {
+      if (typeof CouchDesignCode === "undefined" || !CouchDesignCode.readHome || !CouchDesignCode.holdHome || !CouchDesignCode.takeHome) return { ok: false };
+      var j = typeof raw === "string" ? JSON.parse(raw) : raw;
+      if (!j || typeof j !== "object") return { ok: false };
+      if (j.home == null) return { ok: true };   // nothing to take: the account has none, or this TV gets none
+      var h = CouchDesignCode.readHome(j.home);
+      if (!h || !CouchDesignCode.holdHome(h)) return { ok: false };
+      // false: it waits for At home to be ready (the late take below then starts the home), or it is older than what this TV has
+      if (takeAccountHome()) setTimeout(restart, 300);
+      return { ok: true };
+    } catch (e) { return { ok: false }; }
+  }
+  // Asked when the home opens or comes to the front, at most once in five minutes (the time is kept, so a restart
+  // of the home is not a new look), and at once when the person presses Get my new design.
+  var HOME_LOOK_MS = 5 * 60 * 1000, HOME_LOOK_KEY = "couchtv.home.last";
+  function accountHomeCan() {
+    return !(MOCK || PREVIEW || /[?&]designer=1\b/.test(Q)) && TV && typeof TV.accountHome === "function" &&
+      typeof CouchDesignCode !== "undefined" && CouchDesignCode.linked && CouchDesignCode.linked();
+  }
+  function accountHomeAsk(why) {
+    if (!accountHomeCan() || PAGE_PAUSED) return false;
+    var now = Date.now(), last = 0;
+    try { last = Number(localStorage.getItem(HOME_LOOK_KEY)) || 0; } catch (e) { last = 0; }
+    if (why !== "now" && now - last < HOME_LOOK_MS) return false;
+    try { localStorage.setItem(HOME_LOOK_KEY, String(now)); } catch (e) {}
+    try { return TV.accountHome() !== false; } catch (e) { return false; }
   }
   // a send whose design could not be fetched yet: {code, title, at}, kept up to 7 days, checked again as read
   function inboxPending(v) {
@@ -11434,7 +11553,7 @@
   }
   // the native side calls these
   // Home on the remote also re-reads the lists, so an order arranged on the phone shows straight away
-  window.tv = { back: function () { if (LINK && linkClose()) return; if (window.CouchAsk && window.CouchAsk.back && window.CouchAsk.back()) return; if (typeof CouchShare !== "undefined" && CouchShare.close()) return; if (typeof CouchDesign !== "undefined" && CouchDesign.back && CouchDesign.back()) return; if (idleAmbientActive) { setIdleAmbient(false); resetSmartIdle(); return; } if (idlePhotoInput(null)) return; goHome(); resetIdlePhoto(); resetSmartIdle(); },
+  window.tv = { back: function () { if (LINK && linkClose()) return; if (PHONE_LINK && phoneLinkClose()) return; if (window.CouchAsk && window.CouchAsk.back && window.CouchAsk.back()) return; if (typeof CouchShare !== "undefined" && CouchShare.close()) return; if (typeof CouchDesign !== "undefined" && CouchDesign.back && CouchDesign.back()) return; if (idleAmbientActive) { setIdleAmbient(false); resetSmartIdle(); return; } if (idlePhotoInput(null)) return; goHome(); resetIdlePhoto(); resetSmartIdle(); },
     home: function () { forgetFocus(); updFront(); if (zone === "welcome") return;   // the first-run welcome stays until it is answered
       if (zone === "makeit") { makeitClose(); return; }
       clipWake(); if (idleAmbientActive) { setIdleAmbient(false); resetSmartIdle(); return; } if (idlePhotoInput(null)) return; if (zone === "settings") closeSettings(); else goHome(); refresh(); resetIdlePhoto(); resetSmartIdle(); },
@@ -11455,7 +11574,7 @@
     // Couch TV Setup, over ADB: a design was sent from the website and waits in the account's inbox. Look now (never earlier than a
     // 429's wait says, which inboxAsk keeps), then the usual take: it goes on at once with Undo, no question.
     checkInboxNow: function () { try { ACCT_INBOX.manual = false; inboxAsk("setup"); } catch (e) {} },
-    resume: function () { var front = PAGE_PAUSED; PAGE_PAUSED = false; clock(); designVideo("away", false); toggleScreenOff(false); setIdleAmbient(false); resetSmartIdle(); okReset(); refresh(); if (!OFFLINE) refreshQuick(); refreshWeather(); startVideo(); clipWake(); sceneVideos(true); refreshMusic(); refreshCards(true); if (window.AmbientWeather) window.AmbientWeather.resume(); resetIdlePhoto(); kwArtAgain(); if (front) { updFront(); makeitSchedule(MAKEIT_CALM); } setupDesign(); if (front) inboxAsk("front"); },
+    resume: function () { var front = PAGE_PAUSED; PAGE_PAUSED = false; clock(); designVideo("away", false); toggleScreenOff(false); setIdleAmbient(false); resetSmartIdle(); okReset(); refresh(); if (!OFFLINE) refreshQuick(); refreshWeather(); startVideo(); clipWake(); sceneVideos(true); refreshMusic(); refreshCards(true); if (window.AmbientWeather) window.AmbientWeather.resume(); resetIdlePhoto(); kwArtAgain(); if (front) { updFront(); makeitSchedule(MAKEIT_CALM); } setupDesign(); if (front) { inboxAsk("front"); accountHomeAsk("front"); } },
     // an app is in front: the video background stops until the home is back
     // (and a design's video background lets go of the TV's decoder, which the app may need)
     pause: function () { if (zone === "makeit") makeitClose(); saveFocusNow(); PAGE_PAUSED = true; pauseVideo(); designVideo("away", true); inboxAway(); },
@@ -11475,6 +11594,10 @@
     calendarText: function (id, ok, text) { calendarText(id, ok, text); },
     setupDesign: function () { setupDesign(); ACCT_INBOX.stopped = false; inboxArm(); makeitLinkArrived(); makeitWindowStart(); },   // Setup brings its own design; the inbox keeps its times
     accountInbox: function (raw) { accountInbox(raw); },
+    // the household's details from the account, asked by the launcher (AccountLink.home, TV.accountHome)
+    accountHome: function (raw) { return accountHomePack(raw); },
+    // a design the phone sent over the home network (PhoneServer.kt, POST /api/design)
+    phoneDesign: function (text) { return phoneDesign(text); },
     // linking this TV to an account on its owner's own site (AccountLink.kt): the answers to TVOS.accountLinkStart and TVOS.accountLinkPoll
     accountLinkStarted: function (raw) { linkStarted(raw); },
     accountLinkPolled: function (raw) { linkPolled(raw); },
@@ -12471,6 +12594,7 @@
     // Couch TV Setup asked for a look while the page was starting (a cold start): do it now that the page is ready
     try { if (typeof TV !== "undefined" && TV && TV.checkInboxPending && TV.checkInboxPending()) window.tv.checkInboxNow(); } catch (e) {}
     inboxAsk("open");        // the account's TV inbox, when this TV is linked (after 30 minutes away, or due)
+    accountHomeAsk("open");  // the household's details from the account (the town, the people, the guest Wi-Fi)
     // Home settings gets an Updates section, before About, where the launcher can update itself
     if (updRead() && UPD.supported) SECS.splice(SECS.length - 1, 0, ["updates", "download"]);
     // back from Update to ... on the on-TV app: say so once

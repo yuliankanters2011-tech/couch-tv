@@ -870,6 +870,28 @@
     }).catch(function (e) { S.sendBtn.disabled = false; toast(e.message, "err"); });
   }
 
+  // The design as a file for the phone: the TV's own page (http://<tv-ip>:5400/send, "Send a design") takes
+  // such a file straight from the phone, with no account and no computer in between. The household's details
+  // are never in it: they go to a linked TV on their own (docs/CLOUD.md, GET /v1/tv/home).
+  function fileName() {
+    return ((S.title || "ontwerp").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40)) || "ontwerp";
+  }
+  function download() {
+    if (!S.design) return;
+    var name = fileName();
+    var url = URL.createObjectURL(new Blob([JSON.stringify({ design: S.design })], { type: "application/json" }));
+    var a = document.createElement("a");
+    a.href = url;
+    a.download = name + ".json";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(function () { URL.revokeObjectURL(url); }, 3000);
+    toast("Gedownload als " + name + ".json. Open op je telefoon de pagina van je tv en kies dit bestand bij \u201cStuur een ontwerp\u201d.");
+  }
+  // for the tests: what Download would put in the file
+  function downloadFile() { return S && S.design ? { name: fileName() + ".json", text: JSON.stringify({ design: S.design }) } : null; }
+
   // ---------- building the designer's own page ----------
   function build() {
     S.titleEl = h("input", "dz-title", { type: "text", maxlength: 60, value: S.title, "aria-label": "Naam van het ontwerp", oninput: function () { S.title = S.titleEl.value; S.dirty = true; S.stateEl.textContent = "Niet opgeslagen"; S.stateEl.className = "dz-state dirty"; } });
@@ -880,6 +902,7 @@
     S.tvSel = h("select", "dz-tvsel", { "aria-label": "TV" });
     S.sendBtn = button("Stuur naar TV", "send", null, "accent");
     var top = h("div", "dz-top", null, [S.titleEl, S.stateEl, h("span", "dz-grow"), S.undoBtn, S.redoBtn, S.saveBtn, S.tvSel, S.sendBtn,
+      button("Download", "download", { title: "Bewaar het ontwerp als bestand voor de pagina van je tv" }),
       button("Afstandsbediening testen", "remote")]);
     top.addEventListener("click", function (e) {
       var b = e.target.closest ? e.target.closest("[data-act]") : null;
@@ -889,6 +912,7 @@
       else if (act === "redo") redo();
       else if (act === "save") save(false).catch(function () {});
       else if (act === "send") send();
+      else if (act === "download") download();
       else if (act === "remote") setRemote(!S.remote);
     });
     S.left = h("aside", "dz-left");
@@ -971,5 +995,5 @@
       widgets: widgets().map(function (w) { return { id: w.id, kind: w.kind, x: w.x, y: w.y, w: w.w, h: w.h, size: w.size, opts: clone(w.opts || {}), style: clone(w.style || {}) }; }) };
   }
 
-  window.CouchDesigner = { mount: mount, unmount: unmount, tvsChanged: tvsChanged, toast: toast, state: state };
+  window.CouchDesigner = { mount: mount, unmount: unmount, tvsChanged: tvsChanged, toast: toast, state: state, downloadFile: downloadFile };
 })();

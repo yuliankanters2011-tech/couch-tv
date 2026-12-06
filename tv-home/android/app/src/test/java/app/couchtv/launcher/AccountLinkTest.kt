@@ -323,6 +323,43 @@ class AccountLinkTest {
         assertTrue(AccountLink.readPool(200, "{\"ok\":true,\"pool\":{\"ok\":true,\"temp\":27}}", null).getBoolean("ok"))
     }
 
+    // ---- this fork: the household's details, asked by the TV itself (GET /v1/tv/home) ----
+
+    @Test fun homeAnswers() {
+        val pack = """{"v":1,"rev":3,"at":"2026-12-06T10:00:00.000Z","town":{"name":"Dongen","lat":51.62,"lon":4.94}}"""
+        val r = AccountLink.readHome(200, """{"rev":3,"home":$pack}""")
+        assertEquals("ok", r.getString("state"))
+        assertEquals(3L, r.getLong("rev"))
+        assertEquals("Dongen", r.getJSONObject("home").getJSONObject("town").getString("name"))
+        assertFalse("fresh is the launcher's own word, not the server's", r.has("fresh"))
+        // nothing to take: the account has none, or this TV gets none
+        val none = AccountLink.readHome(200, """{"rev":4,"home":null}""")
+        assertEquals("ok", none.getString("state"))
+        assertTrue(none.isNull("home"))
+        assertEquals(4L, none.getLong("rev"))
+        assertEquals("unlinked", AccountLink.readHome(401, """{"error":"unlinked"}""").getString("state"))
+        assertEquals("wait", AccountLink.readHome(429, null).getString("state"))
+        for ((s, b) in listOf(500 to "{}", 200 to null, 200 to "not json", 200 to "[]", 200 to "{}", 302 to "", 200 to """{"home":{}}""",
+            200 to """{"rev":-1,"home":null}""", 200 to """{"rev":"3","home":null}""", 200 to "x".repeat(700 * 1024 + 1)))
+            assertEquals("$s $b".take(30), "error", AccountLink.readHome(s, b).getString("state"))
+    }
+
+    @Test fun homeWithoutALinkAsksForNothing() {
+        assertEquals("unlinked", AccountLink.home(Mem()).getString("state"))
+    }
+
+    @Test fun aVersionThePageHasIsNotHandedOverAgain() {
+        val kv = Mem()
+        AccountLink.readExtras(kv, link, null, 1L)
+        AccountLink.homeTaken(kv, 3L)
+        assertEquals("3", kv.m["home_rev"])
+        AccountLink.homeTaken(kv, -1L)                     // nothing was taken: what was known stays
+        assertEquals("3", kv.m["home_rev"])
+        AccountLink.unlink(kv)                             // another account: the next look starts afresh
+        assertNull(kv.m["home_rev"])
+        assertFalse(AccountLink.linked(kv))
+    }
+
     @Test fun poolWithoutALinkIsUnlinked() {
         assertEquals("unlinked", AccountLink.pool(Mem(), "").getString("error"))
     }

@@ -126,8 +126,9 @@
       h("p", "hint", { text: last }),
       pending,
       h("div", "tv-settings", null, [
-        h("h3", null, { text: "Wat gaat er met een ontwerp mee?" }),
-        h("label", "dz-check", null, [home, h("span", null, { text: "De huishoudgegevens (mensen, plaats, gast-wifi)" })]),
+        h("h3", null, { text: "Wat krijgt deze TV?" }),
+        h("p", "hint", { text: "De huishoudgegevens haalt een gekoppelde TV zelf op, zodra hij wakker wordt of vooraan komt. Ze gaan ook mee met een ontwerp. De fotoalbums gaan alleen met een ontwerp mee." }),
+        h("label", "dz-check", null, [home, h("span", null, { text: "De huishoudgegevens (mensen, plaats, gast-wifi, volgorde van de apps)" })]),
         h("label", "dz-check", null, [photos, h("span", null, { text: "De fotoalbums" })])
       ]),
       h("details", "tv-appbox", null, [
@@ -140,7 +141,7 @@
           if (e.order.length) set.apps.order = e.order.slice(0, 40);
           if (e.hidden.length) set.apps.hidden = e.hidden.slice(0, 40);
           if (!set.apps.order && !set.apps.hidden) delete set.apps;
-          patch(tv, { settings: set }, "Volgorde opgeslagen. De TV past hem toe bij het volgende ontwerp dat je stuurt.");
+          patch(tv, { settings: set }, "Volgorde opgeslagen. De TV past hem toe zodra hij wakker wordt of vooraan komt.");
         } })
       ])
     ]);

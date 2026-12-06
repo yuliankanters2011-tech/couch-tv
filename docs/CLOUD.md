@@ -107,7 +107,7 @@ De app en de tv praten met de routes hieronder; alles wat met een account te mak
 | `POST /v1/account/tvs/:id/send` | een ontwerp (met huishouden en app-volgorde) naar een tv sturen |
 | `/v1/account/designs`, `/v1/account/home`, `/v1/account/sends`, `/v1/account/photos`, `/v1/account/albums` | ontwerpen, huishouden, verzendingen, foto's |
 | `POST /v1/tv/link/start`, `POST /v1/tv/link/poll` | de tv vraagt een koppelcode en kijkt of die is ingevoerd |
-| `GET /v1/tv/inbox`, `POST /v1/tv/leave`, `POST /v1/tv/report` | de tv haalt op wat er klaarstaat, zegt de koppeling op, stuurt zijn profiel |
+| `GET /v1/tv/inbox`, `GET /v1/tv/home`, `POST /v1/tv/leave`, `POST /v1/tv/report` | de tv haalt op wat er klaarstaat en de huishoudgegevens, zegt de koppeling op, stuurt zijn profiel |
 | `POST /v1/designs/fetch` | de tv haalt een ontwerp op met een code |
 | `GET /v1/health` | `{"ok":true,"photos":true}` |
 | `GET /storage/v1/object/sign/tvd-photos/…` | één foto, met een ondertekende link |

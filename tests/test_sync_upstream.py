@@ -29,10 +29,17 @@ FORK_ONLY = ("scripts/next-release-version.py", "scripts/sync-upstream.py",
              "site/app/config.js", "site/app/app.css", "scripts/build-site.sh", "cloud/src/index.js",
              "cloud/schema.sql", "cloud/wrangler.toml", "cloud/test/api.test.mjs", "docs/CLOUD.md",
              "tests/test_app_browser.mjs", "tests/test_tv_link_browser.mjs", "tests/test_tv_apps_browser.mjs",
+             # the phone's remote, the page that sends a design, and a screen that is not 16:9
+             "on-tv/web/remote.html", "on-tv/web/send.html", "on-tv/web/setup.html",
+             "tests/test_phone_remote_send_browser.mjs", "tests/test_screen_shape_browser.mjs",
+             "tv-home/web/design.js", "tv-home/web/widget-detail.js", "tv-home/web/phone-words.js",
+             "tv-home/android/app/src/main/java/app/couchtv/launcher/PhoneServer.kt",
              # files the original project has too, with this fork's own lines in them
              "tv-home/web/design-code.js", "tv-home/web/i18n.js",
              "tv-home/android/app/src/main/java/app/couchtv/launcher/AccountLink.kt",
-             "setup-app/couchtv_setup/studio.py")
+             "setup-app/couchtv_setup/studio.py",
+             "tests/test_design_code.js", "tests/test_phone_words.mjs", "tests/test_wording_leftovers.mjs",
+             "tests/test_phone_send.mjs")
 
 # what the original project has in build.gradle.kts, and the two lines this fork added beside the version
 BASE_GRADLE_LINES = r"""
@@ -44,6 +51,8 @@ FORK_GRADLE_LINES = r"""
         (project.findProperty("versionCode") as String?)?.toIntOrNull()?.takeIf { it > 0 }?.let { versionCode = it }
         (project.findProperty("versionName") as String?)?.trim()?.takeIf { Regex("[0-9]+(\\.[0-9]+)+").matches(it) }?.let { versionName = it }
 """.strip("\n")
+# what this fork's build copies for the phone (the real file has it in its BundleTvWeb task)
+FORK_GRADLE_BUNDLE = '// for (n in listOf("setup.html", "remote.html", "send.html", "shim.js"))\n'
 
 BASE_APP_JS = """\
 // the home
@@ -59,6 +68,10 @@ var row = "base row";
 function makeitAsked() {}
 var accountLinkStart = true;
 function applyAccountApps(apps) { return true; }
+// this fork: the rows and the QR for the phone's pages, and a design handed over by the phone
+function setupPhoneRows() {}
+function phoneLinkClose() {}
+function phoneDesign(text) { return true; }
 """
 
 
@@ -98,7 +111,13 @@ class Sync(unittest.TestCase):
         (self.up / "tv-home/android/app/src/main/java/app/couchtv/launcher/MainActivity.kt").parent.mkdir(parents=True)
         (self.up / "tv-home/android/app/src/main/java/app/couchtv/launcher/MainActivity.kt").write_text(
             "            val touchApps = if (notTv) packageManager.queryIntentActivities(q, 0) else emptyList()\n"
-            "        fun accountLinkStart(): Boolean = true\n")
+            "        fun accountLinkStart(): Boolean = true\n"
+            # this fork: the phone's remote, its two pages, and the household's details from the account
+            "        private fun phoneKey(name: String, hold: Boolean): Boolean = true\n"
+            "        private fun phoneVolume(action: String): Boolean = true\n"
+            "        fun phoneRemoteLink(): String = \"null\"\n"
+            "        fun phoneDesignLink(): String = \"null\"\n"
+            "        fun accountHome(): Boolean = true\n")
         (self.up / "scripts").mkdir()
         (self.up / "scripts/build-apk.sh").write_text("#!/bin/sh\n# VERSION_CODE VERSION_NAME HOME_ONLY\n")
         (self.up / "README.md").write_text("the original project\n")
@@ -109,7 +128,7 @@ class Sync(unittest.TestCase):
         self.identify(self.fork, "Fork", "fork@example.com")
 
         # what this fork added
-        (self.fork / GRADLE).write_text(gradle(40, "0.13.24", fork=True))
+        (self.fork / GRADLE).write_text(gradle(40, "0.13.24", fork=True) + FORK_GRADLE_BUNDLE)
         (self.fork / APP_JS).write_text(BASE_APP_JS.replace('var row = "base row";', 'var row = "fork row";'))
         for rel in FORK_ONLY:
             dst = self.fork / rel

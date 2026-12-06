@@ -166,7 +166,7 @@
   </section>
 
   <h1>Home settings</h1>
-  <p><span id="intro-from">This page comes from your TV, over your home Wi-Fi.</span> What you change here shows on the TV in a moment, and everything here can still be changed on the TV too. Nothing typed here goes to Couch TV or anyone else. <a href="/" id="to-remote">Back to the remote</a></p>
+  <p><span id="intro-from">This page comes from your TV, over your home Wi-Fi.</span> What you change here shows on the TV in a moment, and everything here can still be changed on the TV too. Nothing typed here goes to Couch TV or anyone else. <a href="/" id="to-remote">Back to the remote</a> <a href="/send" id="to-send" style="display:none">Send a design</a></p>
 
   <nav class="jump" aria-label="Sections">
     <a href="#widgets" id="jump-widgets" style="display:none">Widgets</a><a href="#dapps" id="jump-dapps" style="display:none">Apps</a><a href="#town">Town</a><a href="#people">People</a><a href="#photos">Photos</a><a href="#athome">At home</a><a href="#ask">Ask AI</a><a href="#home">Home button</a><a href="#smart" id="jump-smart" style="display:none">Smart home</a><a href="#matter" id="jump-matter" style="display:none" data-mw="brand_matter"></a><a href="#tv">This TV</a>
@@ -1749,7 +1749,9 @@
       }
       $('photos-where').textContent = 'They go straight from this phone to your home computer, which makes them screen size and keeps them for the TV.';
     } else {
-      $('to-remote').style.display = 'none';
+      // the Couch TV home app with no computer: its own remote and design page are on this same TV
+      $('to-remote').href = '/remote';
+      $('to-send').style.display = '';
       $('people-how').textContent = 'Add, rename, remove and reorder who watches this TV. No account needed. One person: no switcher on the TV. Two: a switch. Three or more: a round icon with a list.';
       $('people-links').style.display = 'none';
       $('people-now').style.display = 'none';

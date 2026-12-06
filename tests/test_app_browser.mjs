@@ -217,6 +217,14 @@ try {
   ok(saved.v === 1 && saved.objects.filter((o) => o.type === "widget").length === 5 && saved.background.image === "backgrounds/aresquiers-beach.jpg" && saved.look.accent === "#7cc4ff",
     "and holds the widgets, the background and the look");
   ok(await page.locator(".dz-tvsel option").first().textContent() === "Geen TV gekoppeld" && await page.getByRole("button", { name: "Stuur naar TV" }).isDisabled(), "without a TV nothing can be sent yet");
+  // Download: the design as a file the phone can give to the TV's own page (http://<tv-ip>:5400/send), with no household details in it
+  ok(await page.getByRole("button", { name: "Download", exact: true }).count() === 1, "the designer has a Download button");
+  const file = await page.evaluate(() => window.CouchDesigner.downloadFile());
+  ok(/^[a-z0-9-]+\.json$/.test(file.name) && file.name.length <= 45, "the file is named after the design (" + file.name + ")");
+  const fileDesign = JSON.parse(file.text);
+  ok(Object.keys(fileDesign).join() === "design" && fileDesign.design.v === 1 && fileDesign.design.objects.filter((o) => o.type === "widget").length === 5 && fileDesign.design.look.accent === "#7cc4ff",
+    "the file holds the design on screen and nothing else");
+  ok(JSON.stringify(fileDesign) === JSON.stringify({ design: saved }), "the file holds exactly what the server keeps for this design");
 
   // ---- 5. the household ----
   await page.locator("#nav button", { hasText: "Huishouden" }).click();

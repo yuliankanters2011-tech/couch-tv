@@ -96,7 +96,7 @@ object AccountLink {
     fun codeDone(kv: Kv) { kv.put(K_CODE, null); kv.put(K_CODE_AT, null) }
 
     /** Home settings, Designs, Unlink this TV: the link and anything waiting with it go. */
-    fun unlink(kv: Kv) { kv.put(K_LINK, null); codeDone(kv) }
+    fun unlink(kv: Kv) { kv.put(K_LINK, null); kv.put(K_HOME_REV, null); codeDone(kv) }
 
     // ---- This fork's own server (docs/CLOUD.md) ----
     /** This fork's site. Its server.json names the Cloudflare Worker this TV talks to. */
@@ -245,6 +245,51 @@ object AccountLink {
         answered(kv, token, r)
         return r
     }
+
+    // ---- The household's details (this fork, docs/CLOUD.md GET /v1/tv/home): a linked TV asks for them itself ----
+    // The town, the people and the guest Wi-Fi the owner keeps on the site, with no design in between: the TV
+    // asks when its home comes to the front, so a change made on the site is on the TV within minutes.
+    // Same rules as the inbox: the server's own https address, the link as a Bearer token, no redirects followed,
+    // at most 700 KB read. The pack is handed to the page as it came (the page checks it, design-code.js readHome);
+    // here only the version is looked at, so a TV that already has it is handed nothing and its home does not
+    // start again for nothing. A 401 forgets the link here and now.
+    private const val HOME_MAX = 700 * 1024
+    private const val K_HOME_REV = "home_rev"
+
+    /**
+     * What the page may see of an answer: {state: "ok", rev, home, fresh} (home may be null: the account has
+     * none, or this TV gets none), {state: "unlinked"}, {state: "wait"} or {state: "error"}.
+     * fresh: the page has not been given this version yet (homeTaken remembers what it was given).
+     */
+    fun readHome(status: Int, body: String?): org.json.JSONObject {
+        val out = org.json.JSONObject()
+        when {
+            status == 401 -> return out.put("state", "unlinked")
+            status == 429 -> return out.put("state", "wait")
+            status != 200 || body == null || body.length > HOME_MAX -> return out.put("state", "error")
+        }
+        val j = json(body) ?: return out.put("state", "error")
+        val rev = j.opt("rev")
+        if (rev !is Number || rev.toLong() < 0 || rev.toLong() > 1_000_000_000L) return out.put("state", "error")
+        val home = j.opt("home")
+        return out.put("state", "ok").put("rev", rev.toLong()).put("home", home ?: org.json.JSONObject.NULL)
+    }
+
+    /** Asks for the household's details once (GET <server>/v1/tv/home). Blocking: off the main thread. */
+    fun home(kv: Kv): org.json.JSONObject {
+        val token = token(kv) ?: return org.json.JSONObject().put("state", "unlinked")
+        val base = base(kv)
+        if (base.isEmpty()) return org.json.JSONObject().put("state", "error")
+        val (status, body) = call("GET", "$base/v1/tv/home", null, token, HOME_MAX)
+        val r = readHome(status, body)
+        answered(kv, token, r)
+        if (r.optString("state") == "ok") r.put("fresh", r.optLong("rev") != (kv.get(K_HOME_REV)?.toLongOrNull() ?: -1L))
+        return r
+    }
+
+    /** The page was given version [rev] of the household's details (it answered): the next look hands over nothing
+     *  more until the account's version changes. */
+    fun homeTaken(kv: Kv, rev: Long) { if (rev >= 0) kv.put(K_HOME_REV, rev.toString()) }
 
     // ---- The pool (lane C, 28 Nov 2026): AstralPool Connect 10 through the account ----
     // POST <Studio>/v1/setup/pool with the link as a Bearer token: the server opens the pool's approval code (locked in the
