@@ -19,9 +19,10 @@ Je doet dit één keer. Daarna gaat alles vanzelf als je iets naar `main` pusht.
 1. **Zet GitHub Pages aan.** In de repository: Settings → Pages → Source: **GitHub Actions** → Save.
    Zonder deze stap faalt de workflow "Site" met de melding dat Pages niet aan staat.
 2. **Maak een gratis Cloudflare-account** op <https://dash.cloudflare.com>.
-3. **Maak een API-token.** In Cloudflare: My Profile → API Tokens → Create Custom Token. Geef het:
-   - Account → Workers Scripts → Edit
-   - Account → D1 → Edit
+3. **Maak een API-token.** In Cloudflare: My Profile → API Tokens → Create Token. Kies de sjabloon
+   **Edit Cloudflare Workers** (die geeft onder meer Workers Scripts: Edit, Account Settings: Read en
+   User Memberships: Read, wat Wrangler nodig heeft om je account te vinden) en voeg daar **D1 → Edit**
+   aan toe. Laat de vervaltijd op "No expiration" en vul geen IP-adressen in.
 
    Bewaar het token goed; je ziet het maar één keer.
 4. **Zet het token in de repository.** Settings → Secrets and variables → Actions → New repository secret.
