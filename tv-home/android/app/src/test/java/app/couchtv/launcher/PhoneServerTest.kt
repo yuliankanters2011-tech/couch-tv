@@ -63,7 +63,7 @@ class PhoneServerTest {
         val volumes = mutableListOf<String>()
         override fun key(name: String, hold: Boolean): Boolean { keys += name to hold; return true }
         override fun apps(): org.json.JSONArray = org.json.JSONArray().put(JSONObject().put("package", "com.netflix.ninja").put("label", "Netflix"))
-        override fun launch(pkg: String): Boolean = pkg == "com.netflix.ninja".also { if (it) launched += pkg }
+        override fun launch(pkg: String): Boolean = (pkg == "com.netflix.ninja").also { if (it) launched += pkg }
         override fun volume(action: String): Boolean { volumes += action; return true }
         // smart home set up from a phone on this same server: HaPhone's own rules, with no Android context
         override fun ha(method: String, path: String, query: Map<String, String>, body: String, hostHeader: String?, port: Int) =
