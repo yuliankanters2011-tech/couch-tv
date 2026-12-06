@@ -11,7 +11,9 @@
 # started here with "gh workflow run" instead of waiting for the push to do it.
 #
 # When a merge needs a person (a conflict the script does not settle, or something of this fork's
-# that the merge took away) nothing is pushed and an issue is opened.
+# that the merge took away) nothing is pushed, the run fails and an issue is opened. With Issues
+# switched off on the repository no issue can be opened: the run still fails, and its summary page
+# says what needs a person.
 #
 # GitHub stops the hourly runs of a public repository that has seen no activity for 60 days. The
 # Actions page then shows a button to start them again.
@@ -185,14 +187,18 @@ jobs:
               "git merge $SYNC_REF" \
               '```'
           } > "$RUNNER_TEMP/issue.md"
-          gh label create upstream-sync --description "De synchronisatie met het originele project" --color 1D76DB 2>/dev/null || true
-          n=$(gh issue list --state open --label upstream-sync --json number --jq '.[0].number // empty')
-          if [ -n "$n" ]; then
-            gh issue comment "$n" --body-file "$RUNNER_TEMP/issue.md"
-          else
-            gh issue create --title "Synchronisatie met Seagey/couch-tv vraagt een persoon" --body-file "$RUNNER_TEMP/issue.md" --label upstream-sync
-          fi
           cat "$RUNNER_TEMP/issue.md" >> "$GITHUB_STEP_SUMMARY"
+          # Issues may be switched off on the repository: then the summary above (on the run's page) is where this is said.
+          if n=$(gh issue list --state open --label upstream-sync --json number --jq '.[0].number // empty' 2> "$RUNNER_TEMP/issues.err"); then
+            if [ -n "$n" ]; then
+              gh issue comment "$n" --body-file "$RUNNER_TEMP/issue.md" || echo "::warning::The issue could not be commented on; the summary of this run says what needs a person."
+            else
+              gh label create upstream-sync --description "De synchronisatie met het originele project" --color 1D76DB 2>/dev/null || true
+              gh issue create --title "Synchronisatie met Seagey/couch-tv vraagt een persoon" --body-file "$RUNNER_TEMP/issue.md" --label upstream-sync || echo "::warning::The issue could not be opened; the summary of this run says what needs a person."
+            fi
+          else
+            echo "::warning::Issues are switched off on this repository, so no issue was opened; the summary of this run says what needs a person."
+          fi
           exit 1
 
       - name: Stop when the sync could not run

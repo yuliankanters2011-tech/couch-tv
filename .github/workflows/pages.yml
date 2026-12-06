@@ -1,0 +1,65 @@
+# Puts the site in site/ on GitHub Pages: https://yuliankanters2011-tech.github.io/couch-tv/
+#
+# GitHub Pages has to be switched on once for this repository, by hand: Settings, Pages, Source:
+# GitHub Actions, Save. (A workflow's own token may not switch Pages on.) After that every push to
+# main that changes site/ puts the newest site live, and "Run workflow" on the Actions tab does it
+# by hand.
+#
+# The site is plain files, so there is nothing to build. The download button finds the newest APK
+# itself (site/site.js asks GitHub for the latest release), which is why a new release needs no
+# new site.
+name: Site
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "site/**"
+      - ".github/workflows/pages.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Only from main
+        run: |
+          if [ "$GITHUB_REF" != "refs/heads/main" ]; then
+            echo "::error::The site is published from main only: this run is on ${GITHUB_REF#refs/heads/}."
+            exit 1
+          fi
+
+      - uses: actions/checkout@v4
+
+      - name: Is GitHub Pages switched on?
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ! gh api "repos/$GITHUB_REPOSITORY/pages" > /dev/null 2>&1; then
+            echo "::error::GitHub Pages is not switched on for this repository yet. Go to Settings, Pages, Source: GitHub Actions, Save. Then start this workflow again."
+            exit 1
+          fi
+
+      - name: Setup Pages
+        uses: actions/configure-pages@v6
+
+      - name: Upload the site
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: site
+
+      - name: Put the site on GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v5

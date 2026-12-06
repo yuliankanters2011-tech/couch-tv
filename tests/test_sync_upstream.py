@@ -21,7 +21,8 @@ spec.loader.exec_module(su)
 GRADLE = "tv-home/android/app/build.gradle.kts"
 APP_JS = "tv-home/web/app.js"
 FORK_ONLY = ("scripts/next-release-version.py", "scripts/sync-upstream.py",
-             ".github/workflows/release.yml", ".github/workflows/upstream-sync.yml")
+             ".github/workflows/release.yml", ".github/workflows/upstream-sync.yml",
+             ".github/workflows/pages.yml", "site/index.html")
 
 # what the original project has in build.gradle.kts, and the two lines this fork added beside the version
 BASE_GRADLE_LINES = r"""
@@ -40,6 +41,7 @@ function touchOn() {
   document.documentElement.classList.add("has-touch");
 }
 function fingerKey(key, arrow) { return key; }
+var SITE_URL = "https://example.test/";
 window.addEventListener("touchstart", fingerStart, { capture: true, passive: true });
 window.addEventListener("touchmove", fingerMove, { capture: true, passive: false });
 window.addEventListener("touchend", fingerEnd, { capture: true, passive: true });
@@ -218,6 +220,16 @@ class Sync(unittest.TestCase):
         r = self.sync("--ref", "v0.13.33")
         self.assertEqual(r.returncode, 4, r.stderr)
         self.assertIn('project.findProperty("updateRepo")', fields(r)["missing"])
+        self.assert_untouched()
+
+    def test_a_merge_that_takes_the_site_link_away_is_undone(self):
+        def edit(d):
+            p = d / APP_JS
+            p.write_text(p.read_text().replace('var SITE_URL = "https://example.test/";\n', ""))
+        self.original_release("0.13.33", 49, edit=edit)
+        r = self.sync("--ref", "v0.13.33")
+        self.assertEqual(r.returncode, 4, r.stderr)
+        self.assertIn("var SITE_URL =", fields(r)["missing"])
         self.assert_untouched()
 
     def test_the_originals_workflow_changes_are_left_out(self):

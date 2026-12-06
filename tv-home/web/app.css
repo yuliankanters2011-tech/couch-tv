@@ -1693,15 +1693,20 @@ html.has-pointer.glass .ssec:hover {
 }
 
 /* ---------------- a touchscreen (a tablet, or a phone's screen) ----------------
-   html.has-touch is put on by app.js the first time a finger touches the screen. */
+   html.has-touch is put on by app.js on a device with a touchscreen, and the first time a finger touches
+   the screen. */
 html.has-touch, html.has-touch body { -webkit-tap-highlight-color: transparent; overscroll-behavior: none; }
-/* the apps and the Keep watching row are moved by the page itself (a finger's drag, app.js): no
-   browser panning or pinch zoom there. Home settings' lists scroll by themselves, vertically. */
-html.has-touch .apps, html.has-touch .grid-clip, html.has-touch .grid,
-html.has-touch .shelf-row, html.has-touch .shelf-clip, html.has-touch .shelf-track { touch-action: none; }
+/* the whole page is moved by the page itself (a finger's drag, app.js): no browser panning or pinch zoom
+   anywhere. Without this the browser takes a finger that starts on the background, on a design or on a menu
+   (it sends pointercancel), and the swipe or the hold is lost. A list that scrolls by itself keeps that: the
+   browser stops at the list, so Home settings' lists and a long list of apps still scroll, vertically. */
+html.has-touch, html.has-touch body, html.has-touch body > * { touch-action: none; }
 html.has-touch .set-rows { overflow-y: auto; scrollbar-width: none; touch-action: pan-y; overscroll-behavior: contain; }
 html.has-touch .set-rows::-webkit-scrollbar { display: none; }
 html.has-touch .set-secs { touch-action: pan-y; overscroll-behavior: contain; }
+/* the tile under a finger looks pressed from the moment it lands until the page knows what the touch is */
+html.has-touch .touch-press .face { transform: scale(0.94); filter: brightness(1.18); transition: transform 90ms ease-out, filter 90ms ease-out; }
+html.has-touch .srow.touch-press { filter: brightness(1.3); }
 /* while a finger drags, the list follows it at once and settles when it lifts */
 html.dragging .apps, html.dragging .grid, html.dragging .shelf-track, html.dragging .tile, html.dragging .ncard { transition: none !important; }
 html.dragging.theme-loop.expanded .app.off-window { visibility: visible; }
