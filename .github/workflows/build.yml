@@ -58,6 +58,10 @@ jobs:
         # native runtime jar (nativeruntime-dist-compat) is the one it refused. Google's mirror of Maven
         # Central serves the same files; Gradle checks it first. Only this CI job uses it (an init script
         # in the runner's home), the project's own repositories are unchanged.
+        # The unit tests fetch Robolectric's Android runtime (android-all-instrumented) themselves while they
+        # run, straight from repo1.maven.org, which refuses GitHub's runners at random: a test then fails with
+        # "ExecutionException ... IOException" although nothing is wrong with the code. They get it from the
+        # same mirror now (robolectric.dependency.repo.url, read by Robolectric in the test's own JVM).
         run: |
           mkdir -p "$HOME/.gradle/init.d"
           printf '%s\n' \
@@ -65,6 +69,11 @@ jobs:
             '  def repos = s.dependencyResolutionManagement.repositories' \
             '  def m = repos.maven { url = "https://maven-central.storage-download.googleapis.com/maven2/" }' \
             '  repos.remove(m); repos.add(0, m)' \
+            '}' \
+            'allprojects {' \
+            '  tasks.withType(org.gradle.api.tasks.testing.Test).configureEach {' \
+            '    systemProperty "robolectric.dependency.repo.url", "https://maven-central.storage-download.googleapis.com/maven2"' \
+            '  }' \
             '}' | tee "$HOME/.gradle/init.d/central-mirror.gradle"
 
       - name: Build the TV apps
