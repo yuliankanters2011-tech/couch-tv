@@ -121,9 +121,16 @@ A finger does what the remote does:
 - **Drag**: the apps and the Keep watching row follow the finger and settle on a whole row or card when
   it lifts. Pull the full apps list down past its top and let go to fold it away. In Home settings the
   lists scroll by themselves; dragging sideways on a slider row changes it.
-- **Hold** (half a second): an app's menu, a Keep watching card's menu, or picks a Home settings row up.
-  The menu shows while the finger is still down. With an app picked up (hold, then Move) a tap on
-  another tile puts it down there; a row picked up in Home settings can be dragged straight away.
+- **Hold** (half a second, and the finger may wander a little): an app's ordinary menu (Move, Hide from
+  home, Restart, Quit) in every look, a Keep watching card's menu, or picks a Home settings row up. On a
+  home drawn by a design it is that app's Hold OK menu (Settings, Change app, Move, Remove). The menu
+  shows while the finger is still down. With an app picked up (hold, then Move) a tap on another tile
+  puts it down there; a row picked up in Home settings can be dragged straight away.
+
+The page keeps every touch to itself: the browser never takes a finger for a scroll or a zoom, so a
+swipe or a hold that starts on the background, on a design or on a menu works as well. A list that
+scrolls by itself (Home settings, a long list of apps) still scrolls. A tap that slides a little is
+still a tap.
 
 The remote and a mouse are unchanged. A tap is told from a remote's OK (which some TVs send as a click
 with no pointer before it) by the finger that lifted just before the click, and the click that follows
@@ -158,7 +165,8 @@ this fork's own lines before it commits. Then **Release APK** is started and pub
 the tablet by itself.
 
 A merge that needs a person (another conflict, or something of this fork's that the merge took away)
-is not pushed: the run fails and opens an issue. To merge something else, for example the newest
+is not pushed: the run fails and opens an issue, or, with Issues switched off on the repository, says
+so on its summary page. To merge something else, for example the newest
 commits that are not in a release yet: Actions, **Upstream sync**, Run workflow, and fill in `main`.
 
 ### A Couch TV account on a tablet build
@@ -169,6 +177,14 @@ computer, which sends it to the app over ADB. Setup does that only after it has 
 APK, and Android refuses that over a build signed with another key, so Setup cannot link a tablet
 build that is already installed. A design code from the website, typed on the tablet under Home
 settings, Designs, needs no link and works as it does everywhere else.
+
+### This fork's own site
+
+`site/` is this fork's own site, on GitHub Pages at
+<https://yuliankanters2011-tech.github.io/couch-tv/>. Actions, **Site**
+(`.github/workflows/pages.yml`) puts it there after every push to `main` that changes it. GitHub Pages
+has to be switched on once, by hand: Settings, Pages, Source: GitHub Actions, Save. The app links to
+the site from Home settings, About, **My site**.
 
 ## Kids mode
 
@@ -403,7 +419,8 @@ Updates page.
 ### About
 
 The version, the GitHub address (github.com/Seagey/couch-tv), where the settings are kept, Restart
-home and Reset.
+home and Reset. A build from this fork also has **My site**: OK opens this fork's own site in the
+browser.
 
 **Restart home** starts the home again from scratch, the way a force-stop in the TV's Settings, Apps
 and then Home would: a new WebView, the bridge looked for again, nothing taken from the old page's

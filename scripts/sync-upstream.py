@@ -21,7 +21,8 @@ What it does
      and versionName are taken, this fork's own lines beside them are kept.
   6. Any other conflict: the merge is undone and the files are named. Exit 3.
   7. Checks that this fork's own pieces are still in the merged tree (the touch control, the update
-     address, the release workflow). Exit 4 when one is gone, the merge undone.
+     address, the link to this fork's site, the release and site workflows). Exit 4 when one is
+     gone, the merge undone.
   8. Commits the merge.
 
 Standard output is key=value lines, one a line:
@@ -68,7 +69,8 @@ KEEP = [
     ("tv-home/web/app.js", ["function touchOn()", 'classList.add("has-touch")',
                             'addEventListener("touchstart", fingerStart',
                             'addEventListener("touchmove", fingerMove',
-                            'addEventListener("touchend", fingerEnd', "function fingerKey("]),
+                            'addEventListener("touchend", fingerEnd', "function fingerKey(",
+                            "var SITE_URL ="]),
     ("tv-home/web/app.css", ["html.has-touch"]),
     ("tv-home/android/app/src/main/java/app/couchtv/launcher/MainActivity.kt", ["val touchApps = if (notTv)"]),
     ("scripts/build-apk.sh", ["VERSION_CODE", "VERSION_NAME", "HOME_ONLY"]),
@@ -76,6 +78,8 @@ KEEP = [
     ("scripts/sync-upstream.py", []),
     (".github/workflows/release.yml", []),
     (".github/workflows/upstream-sync.yml", []),
+    (".github/workflows/pages.yml", []),
+    ("site/index.html", []),
 ]
 
 

@@ -3230,6 +3230,18 @@
       },
       reset: function () { cur = null; last = null; tipShown = false; closeSheet(); if (window.CouchDetail && window.CouchDetail.isOpen()) window.CouchDetail.close(true); },
       move: move, activate: function () { act(target()); }, current: function () { return cur ? { id: cur.id, i: cur.i } : null },
+      // what is at a point of the screen: the stop (and the item in it) a finger is on, { id, i }, or null. A design's
+      // widgets take no pointer events (they are the remote's), so a finger finds them by their boxes, as the focus does.
+      at: function (x, y) {
+        var S = stops(), hit = null;
+        S.forEach(function (s) {
+          var b = s.box, i, ib;
+          if (x < b.l || x >= b.r || y < b.t || y >= b.b) return;
+          for (i = s.inner.length - 1; i >= 0; i--) { ib = rectOf(s.inner[i]); if (x >= ib.l && x < ib.r && y >= ib.t && y < ib.b) { hit = { id: s.id, i: i }; return; } }
+          if (!hit) hit = { id: s.id, i: -1 };
+        });
+        return hit;
+      },
       // put the focus on a widget (and an item in it): the designer and the tests
       focus: function (id, i) { cur = { id: String(id), i: typeof i === "number" ? i : -1 }; last = null; paint(); },
       moving: function () { return !!MOVING; },

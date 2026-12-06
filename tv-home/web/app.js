@@ -5363,7 +5363,7 @@
     }).join("");
     pop.classList.add("on");
     document.documentElement.classList.add("apping");
-    hintFlash = t("ctx_hint"); renderHint();
+    hintFlash = t(fingerRecent() ? "ctx_hint_touch" : "ctx_hint"); renderHint();
     var el = gridEls[g], rem = innerWidth / 120;
     if (el) {
       var b = el.getBoundingClientRect(), w = pop.offsetWidth;
@@ -6698,6 +6698,9 @@
   var SET = { more: false, col: "secs", sec: 0, ri: 0, keyFocus: null, sub: null, lift: null, confirm: null, dirty: false, typing: null,
     msg: "", geo: { q: "", list: null, busy: false, err: false } };
   var REPO_URL = "github.com/Seagey/couch-tv";
+  // This fork's own site (site/ in this repository, put on GitHub Pages by .github/workflows/pages.yml),
+  // opened from Home settings, About.
+  var SITE_URL = "https://yuliankanters2011-tech.github.io/couch-tv/";
   var WX_DEFAULT = WX_NONE;
   var pushTimer = null;
 
@@ -8581,12 +8584,20 @@
     return homeRows.concat([
       info("ver", t("about_version"), ver || t("about_web")),
       info("code", t("about_code"), REPO_URL),
+      { kind: "action", key: "site", label: t("about_site"), sub: SITE_URL, act: openSite },
       info("run", t("about_running"), t(run)),
       info("kept", t("about_kept"), t(OFFLINE || ON_TV || data.bridge === false ? "kept_tv" : "kept_both")),
       { kind: "action", key: "restart", label: t("about_restart"), sub: t("about_restart_sub"), act: restartHome },
       { kind: "action", key: "reset", label: t("about_reset"), sub: t("about_reset_sub"), danger: true, confirmText: t("confirm_reset"),
         act: resetSettings }
     ]);
+  }
+  // About, My site: opens this fork's site in the browser (the bridge opens it on a tablet or TV; a
+  // page in a browser opens a new tab).
+  function openSite() {
+    try { if (TV && TV.openUrl && TV.openUrl(SITE_URL)) return; } catch (e) {}
+    try { if (window.open && window.open(SITE_URL, "_blank", "noopener")) return; } catch (e2) {}
+    status(t("err_philips_no_browser") || "No browser installed");
   }
   // About, Restart home: the launcher starts a new page and looks for the bridge again, as a
   // force-stop would. Anywhere else (a browser, the on-TV app, an older launcher) the page reloads.
@@ -9733,29 +9744,18 @@
         return;
       }
       if (kidsOn()) return;
-      if (tap && zone === "settings" && SET.lift) {   // carrying a row: a tap puts it down (here, or on the row touched)
-        e.preventDefault();
-        fingerDropRow(e.target);
-        return;
-      }
-      var p = tap ? tapPoint(e.target) : pointAt(e.target);
+      if (tap) { fingerTap(e.target, function () { e.preventDefault(); }, e.clientX, e.clientY); return; }
+      var p = pointAt(e.target);
       if (!p) {
         // a click beside an open menu closes it, as Back does
         if (["menu", "gear", "appmenu", "shelfmenu", "inputs", "pmenu"].indexOf(zone) >= 0) {
           e.preventDefault();
           document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
-          return;
-        }
-        if (tap) {
-          // a tap in a text box puts the caret where it lands: that is the browser's own doing, left alone
-          if (!e.target || !/^(INPUT|TEXTAREA)$/.test(e.target.tagName)) e.preventDefault();
-          fingerMiss();
         }
         return;
       }
       e.preventDefault();
       touched = true;
-      if (tap && lift) { moveLiftTo(p.i); return; }   // carrying an app: it goes where the finger went
       pointTo(p, true);
       if (p.zone === "settings" && p.sec !== undefined) return;   // choosing a section is the whole click
       activate();
@@ -9774,10 +9774,104 @@
   var finger = null;   // the touch being followed
   var lastFinger = { at: 0, moved: false, held: false };   // the touch that ended last: its click follows a tap only
   var HOME_ZONES = ["grid", "shelf", "quick", "people", "np", "football"];
+  var HOLD_RADIUS = 26;   // px a finger may wander and still be held in place: a real finger is never still
   function touchOn() {
     if (TOUCH) return;
     TOUCH = true;
     document.documentElement.classList.add("has-touch");
+  }
+  // A device with a touchscreen gets the class before the first touch, so even that one is a touch the page
+  // handles itself (the browser never takes it for a scroll, a zoom or a selection). TOUCH still waits for a finger.
+  try { if (("ontouchstart" in window) || (navigator.maxTouchPoints || 0) > 0) document.documentElement.classList.add("has-touch"); } catch (e) {}
+  // A finger is on the screen now, or lifted a moment ago: the words on screen are for a finger.
+  function fingerRecent() { return TOUCH && (!!finger || Date.now() - lastFinger.at < 3000); }
+  // The tile under a finger looks pressed from the moment it lands until the page knows what the touch is
+  // (a tap, a drag, a hold), so holding is never a guess.
+  function fingerPress(el) {
+    for (var n = el; n && n !== document.body; n = n.parentNode) {
+      if (!n.classList) continue;
+      if (n.classList.contains("app") || n.classList.contains("show") || n.classList.contains("srow")) { n.classList.add("touch-press"); return n; }
+    }
+    return null;
+  }
+  function fingerUnpress(f) {
+    if (f && f.pressEl) { f.pressEl.classList.remove("touch-press"); f.pressEl = null; }
+  }
+  // What a finger's tap does on the element it landed on. The click handler hands its event here, and a tap
+  // the browser did not turn into a click comes here on its own (stop: what to do instead of the browser's
+  // own click; nothing when there is no event).
+  function fingerTap(el, stop, x, y) {
+    if (zone === "settings" && SET.lift) { stop(); fingerDropRow(el); return; }   // carrying a row: a tap puts it down (here, or on the row touched)
+    var p = tapPoint(el);
+    if (!p) {
+      // a click beside an open menu closes it, as Back does
+      if (["menu", "gear", "appmenu", "shelfmenu", "inputs", "pmenu"].indexOf(zone) >= 0) {
+        stop();
+        document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+        return;
+      }
+      if (designTouch(x, y, false)) return;   // a design's home or one of its sheets: OK on what the finger touched
+      // a tap in a text box puts the caret where it lands: that is the browser's own doing, left alone
+      if (!el || !/^(INPUT|TEXTAREA)$/.test(el.tagName)) { stop(); fingerMiss(); }
+      return;
+    }
+    stop();
+    touched = true;
+    if (lift) { moveLiftTo(p.i); return; }   // carrying an app: it goes where the finger went
+    pointTo(p, true);
+    if (p.zone === "settings" && p.sec !== undefined) return;   // choosing a section is the whole click
+    activate();
+    resetIdlePhoto();
+  }
+  // A design from Couch TV Studio draws its own home (design.js). Its widgets take no pointer events (they are
+  // the remote's), so the finger finds what it touched by its box, the way the remote's focus does. Null when
+  // this is not a design's home, or something is in front of it (a menu, a widget's own layer, a question).
+  function design() {
+    var CD = typeof CouchDesign !== "undefined" && CouchDesign.on && CouchDesign.on() ? CouchDesign : null;
+    if (!CD || !CD.nav || !CD.nav.focus || !CD.nav.at) return null;
+    if (CD.asking && CD.asking()) return null;
+    if (window.CouchDetail && window.CouchDetail.isOpen && window.CouchDetail.isOpen()) return null;
+    if (lift || expanded || HOME_ZONES.indexOf(zone) < 0) return null;
+    return CD;
+  }
+  // A finger at a point of a design's home, or of one of its sheets (its Hold OK menu, a folder, Add apps):
+  // the focus goes to what the finger is on and OK is pressed there, as held (a held finger) or as a tap.
+  // False when nothing of the design is there.
+  function designTouch(x, y, held) {
+    var CD = design(), spot, sheet, row, kids, want = -1, cur, cols, rows, side, k, r, rtl = document.documentElement.dir === "rtl";
+    if (!CD) return false;
+    if (CD.nav.sheetOpen && CD.nav.sheetOpen()) {
+      sheet = document.querySelector(".cw-sheet");
+      row = sheet && (sheet.querySelector(".cw-menu") || sheet.querySelector(".cw-sheet-apps"));
+      if (!row) return false;
+      kids = Array.prototype.slice.call(row.children);
+      for (k = 0; k < kids.length; k++) { r = kids[k].getBoundingClientRect(); if (x >= r.left && x < r.right && y >= r.top && y < r.bottom) { want = k; break; } }
+      cur = kids.indexOf(row.querySelector(".cw-ifocus"));
+      if (want < 0 || cur < 0) return false;
+      if (want !== cur) {
+        // the sheet has the remote: the arrows take the focus to the row the finger is on
+        cols = row.classList.contains("cw-menu") ? 1 : Math.max(1, Math.round(row.offsetWidth / 244));
+        rows = Math.floor(want / cols) - Math.floor(cur / cols);
+        for (k = 0; k < Math.abs(rows); k++) fingerKey(rows > 0 ? "ArrowDown" : "ArrowUp");
+        side = want - (cur + rows * cols);
+        for (k = 0; k < Math.abs(side); k++) fingerKey(side > 0 ? (rtl ? "ArrowLeft" : "ArrowRight") : (rtl ? "ArrowRight" : "ArrowLeft"));
+      }
+    } else {
+      spot = CD.nav.at(x, y);
+      if (!spot) return false;
+      CD.nav.focus(spot.id, spot.i);
+    }
+    if (held) fingerHeldKey("Enter"); else fingerKey("Enter");
+    return true;
+  }
+  // A held OK for a finger: down, then down again with no up between (a held key repeats), then up.
+  function fingerHeldKey(key) {
+    var init = { key: key, bubbles: true, cancelable: true };
+    try {
+      document.body.dispatchEvent(new KeyboardEvent("keydown", init));
+      document.body.dispatchEvent(new KeyboardEvent("keydown", init));
+      setTimeout(function () { try { document.body.dispatchEvent(new KeyboardEvent("keyup", init)); } catch (e) {} }, 80);
+    } catch (e) {}
   }
   // What a finger touched: like pointAt, but the place decides even when the focus is somewhere else
   // (the remote may be on the scores or the row while the finger goes straight for an app).
@@ -9888,6 +9982,7 @@
       pointTo({ zone: "settings", i: i }, true);
       return "slider";
     }
+    if (design()) return "keys";   // a design's home: a swipe is the arrows, as on every screen that only knows the keys
     if (HOME_ZONES.indexOf(zone) < 0) return keysOnly() ? "keys" : null;
     if (lift) return inList(gridEls, el) >= 0 ? "liftapp" : null;
     if (inList(gridEls, el) >= 0) return Math.abs(my) >= Math.abs(mx) && gridGeom() ? "grid" : null;
@@ -9972,24 +10067,27 @@
     gridDrag = 0;
     shelfDrag = 0;
   }
-  // A finger held still for HOLD_MS or longer: the app's menu (as holding OK), the Keep watching
-  // card's menu, or a row picked up to move it. The timer in fingerStart shows it while the finger is
-  // still down; if that timer was held up, the touch's own clock still catches it when the finger
-  // lifts or first stirs.
+  // A finger held in place for HOLD_MS or longer (it may wander a little, HOLD_RADIUS): the app's menu (as
+  // holding OK, in every look), the Keep watching card's menu, a design's Hold OK menu on the widget under
+  // the finger, or a Home settings row picked up to move it. The timer in fingerStart shows it while the
+  // finger is still down, and so does the browser's own long press (contextmenu); if both were held up, the
+  // touch's own clock still catches it when the finger lifts or first stirs.
   function fingerHold(f) {
     var p, ok = false;
     if (!f || f.moved || f.held || f.tried || kidsOn() || screenOffActive || idleAmbientActive) return;
-    f.tried = true;   // one look per touch: the timer, a move and the lift all come here
+    f.tried = true;   // one look per touch: the timer, the browser's long press, a move and the lift all come here
     var el = document.elementFromPoint(f.sx, f.sy) || f.target;   // what is under the finger now
+    fingerUnpress(f);
     if (zone === "settings") {
       p = pointAt(el);
       if (!p || p.i === undefined) return;
       pointTo(p, true);
       ok = setHold();
     } else {
+      touched = true;
       p = tapPoint(el);
-      if (!p) return;
-      if (p.zone === "grid" && NIGHT && !lift) { zone = "grid"; g = p.i; paintFocus(); ok = hold(); }
+      if (!p) ok = designTouch(f.sx, f.sy, true);   // a design's home or sheet: a held OK on what the finger is on
+      else if (p.zone === "grid" && !lift) { zone = "grid"; g = p.i; paintFocus(); ok = holdApp(); }
       else if (p.zone === "shelf" && !lift) { zone = "shelf"; s = p.i; paintFocus(); ok = hold(); }
     }
     if (ok) f.held = true;
@@ -10006,19 +10104,21 @@
     touchOn();
     if (POINTERS) {
       if (finger && !e.isPrimary) return;   // a second finger beside the first: one finger at a time
-      if (finger) { clearTimeout(finger.timer); if (finger.kind) fingerDrop(finger); }   // the first finger of a new touch: any earlier one is gone (its end never came)
+      if (finger) { clearTimeout(finger.timer); fingerUnpress(finger); if (finger.kind) fingerDrop(finger); }   // the first finger of a new touch: any earlier one is gone (its end never came)
       t = e;
     } else {
       // a touch whose end never came (the element it started on went away) is over: start again
       if (finger) {
         for (i = 0; i < e.touches.length; i++) if (e.touches[i].identifier === finger.id) return;
+        fingerUnpress(finger);
         finger = null;
       }
       if (e.touches.length !== 1) return;
       t = e.changedTouches[0];
     }
     f = finger = { id: POINTERS ? e.pointerId : t.identifier, x: t.clientX, y: t.clientY, sx: t.clientX, sy: t.clientY, target: e.target, at: e.timeStamp,
-      moved: false, held: false, tried: false, kind: null, done: 0, geo: null, timer: 0 };
+      moved: false, held: false, tried: false, kind: null, done: 0, geo: null, timer: 0, ox: 0, oy: 0, pressEl: null };
+    if (!screenOffActive && !idleAmbientActive && !kidsOn()) f.pressEl = fingerPress(document.elementFromPoint(f.sx, f.sy) || e.target);
     // a finger held in place: the menu shows while it is still down, as on any tablet. If the timer is held
     // up (a busy page), the touch's own clock still catches the hold when the finger lifts or first stirs.
     f.timer = setTimeout(function () { if (finger === f) fingerHold(f); }, HOLD_MS);
@@ -10034,22 +10134,24 @@
     mx = t.clientX - f.sx; my = t.clientY - f.sy;
     f.x = t.clientX; f.y = t.clientY;
     if (!f.moved) {
-      if (Math.abs(mx) < 10 && Math.abs(my) < 10) {   // still in place: held long enough yet?
+      if (Math.abs(mx) < HOLD_RADIUS && Math.abs(my) < HOLD_RADIUS) {   // still in place: held long enough yet?
         if (e.timeStamp - f.at >= HOLD_MS) fingerHold(f);
         return;
       }
       f.moved = true;
       clearTimeout(f.timer);
+      fingerUnpress(f);
       if (screenOffActive || idleAmbientActive) return;
+      f.ox = mx; f.oy = my;   // the drag starts here: what the finger wandered before does not jump the list
       f.kind = fingerKind(f, mx, my);
       if (f.kind) document.documentElement.classList.add("dragging");
     }
     if (!f.kind) return;
     if (e.cancelable) e.preventDefault();   // the page moves this list itself
-    fingerDrag(f, mx, my);
+    fingerDrag(f, mx - f.ox, my - f.oy);
   }
   function fingerEnd(e) {
-    var f = finger, t = null, i;
+    var f = finger, t = null, i, lf, cancelled = /cancel/i.test(e.type || "");
     if (!f || !isFinger(e)) return;
     if (POINTERS) { if (e.pointerId !== f.id) return; t = e; }
     else {
@@ -10057,18 +10159,36 @@
       if (!t) return;
     }
     clearTimeout(f.timer);
-    if (!f.moved && !f.held && e.timeStamp - f.at >= HOLD_MS) fingerHold(f);   // held in place, then lifted
+    // the browser took the touch away (a system gesture, or its own long press): nothing of it is a tap, and
+    // the hold is whatever the browser's long press says it is (contextmenu, below)
+    if (!f.moved && !f.held && !cancelled && e.timeStamp - f.at >= HOLD_MS) fingerHold(f);   // held in place, then lifted
     finger = null;
+    fingerUnpress(f);
     // with the screen off or the idle photo up, any touch wakes it, so its click is let through
     var wake = screenOffActive || idleAmbientActive;
-    lastFinger = { at: Date.now(), moved: f.moved && !wake, held: f.held && !wake };
+    lf = lastFinger = { at: Date.now(), moved: f.moved && !wake, held: f.held && !wake, clicked: false, cancelled: cancelled, f: f };
     if (f.kind) fingerDrop(f);
+    // A tap the browser does not turn into a click (the finger slid further than the browser's own idea of
+    // a tap, which is less than HOLD_RADIUS) is still a tap: do it here, a moment later, unless the click
+    // turns up after all. Kids mode and the welcome take the browser's own click and nothing else.
+    if (!cancelled && !wake && !f.moved && !f.held && !f.kind && !kidsOn() && zone !== "welcome" && zone !== "makeit") {
+      setTimeout(function () {
+        var el;
+        if (lastFinger !== lf || lf.clicked) return;
+        el = document.elementFromPoint(f.x, f.y) || f.target;
+        if (!el || /^(INPUT|TEXTAREA)$/.test(el.tagName)) return;   // the caret is the browser's own business
+        lf.moved = true;   // a click that comes late is not a second tap
+        fingerTap(el, function () {}, f.x, f.y);
+      }, 160);
+    }
   }
   // A finger that moved or was held is not a tap, but the browser still sends a click where it lifted.
   // Stopped here, before anything else sees it, so no screen (kids mode, the welcome, a sheet) mistakes
   // a drag for a tap.
   window.addEventListener("click", function (e) {
-    if (TOUCH && Date.now() - lastFinger.at < 800 && (lastFinger.moved || lastFinger.held)) {
+    if (!TOUCH || Date.now() - lastFinger.at >= 800) return;
+    lastFinger.clicked = true;
+    if (lastFinger.moved || lastFinger.held) {
       e.preventDefault();
       e.stopPropagation();
     }
@@ -10085,8 +10205,15 @@
     window.addEventListener("touchend", fingerEnd, { capture: true, passive: true });
     window.addEventListener("touchcancel", fingerEnd, { capture: true, passive: true });
   }
-  // a held finger on a picture must not bring up the browser's own menu (save, view)
-  document.addEventListener("contextmenu", function (e) { if (TOUCH) e.preventDefault(); });
+  // A held finger on a picture must not bring up the browser's own menu (save, view). And the browser's own
+  // long press (it comes a little before HOLD_MS) is taken as the hold, so a device that takes the touch
+  // away from the page before the timer still opens the menu.
+  document.addEventListener("contextmenu", function (e) {
+    if (!TOUCH) return;
+    e.preventDefault();
+    var f = finger || (lastFinger.cancelled && Date.now() - lastFinger.at < 300 ? lastFinger.f : null);
+    if (f && !f.tried) fingerHold(f);
+  });
 
   document.addEventListener("keydown", function (e) {
     lastKeyAt = Date.now();
