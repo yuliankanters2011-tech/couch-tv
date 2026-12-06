@@ -622,17 +622,19 @@ class MainActivity : Activity() {
     }
 
     /** The TV's volume from the phone's remote: up, down or mute (the TV's own volume bar shows). */
-    private fun phoneVolume(action: String): Boolean = try {
-        val am = getSystemService(AUDIO_SERVICE) as android.media.AudioManager
-        val stream = android.media.AudioManager.STREAM_MUSIC
-        when (action) {
-            "up" -> am.adjustStreamVolume(stream, android.media.AudioManager.ADJUST_RAISE, android.media.AudioManager.FLAG_SHOW_UI)
-            "down" -> am.adjustStreamVolume(stream, android.media.AudioManager.ADJUST_LOWER, android.media.AudioManager.FLAG_SHOW_UI)
-            "mute" -> am.adjustStreamVolume(stream, android.media.AudioManager.ADJUST_TOGGLE_MUTE, android.media.AudioManager.FLAG_SHOW_UI)
-            else -> return false
-        }
-        true
-    } catch (e: Exception) { false }
+    private fun phoneVolume(action: String): Boolean {
+        return try {
+            val am = getSystemService(AUDIO_SERVICE) as android.media.AudioManager
+            val stream = android.media.AudioManager.STREAM_MUSIC
+            when (action) {
+                "up" -> am.adjustStreamVolume(stream, android.media.AudioManager.ADJUST_RAISE, android.media.AudioManager.FLAG_SHOW_UI)
+                "down" -> am.adjustStreamVolume(stream, android.media.AudioManager.ADJUST_LOWER, android.media.AudioManager.FLAG_SHOW_UI)
+                "mute" -> am.adjustStreamVolume(stream, android.media.AudioManager.ADJUST_TOGGLE_MUTE, android.media.AudioManager.FLAG_SHOW_UI)
+                else -> return false
+            }
+            true
+        } catch (e: Exception) { false }
+    }
 
     /** The TV's apps for the phone's remote: [{package, label}]. */
     private fun appsJson(): JSONArray {
