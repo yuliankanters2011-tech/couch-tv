@@ -1,0 +1,50 @@
+# Temporary: the same build as build.yml, with the compiler's own lines shown as annotations
+# (read through the API when the log itself cannot be downloaded). Removed once the build is green.
+name: Compile check
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Android platform 34
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-34" "build-tools;34.0.0" > /dev/null
+
+      - name: Maven Central mirror for this runner
+        run: |
+          mkdir -p "$HOME/.gradle/init.d"
+          printf '%s\n' \
+            'settingsEvaluated { s ->' \
+            '  def repos = s.dependencyResolutionManagement.repositories' \
+            '  def m = repos.maven { url = "https://maven-central.storage-download.googleapis.com/maven2/" }' \
+            '  repos.remove(m); repos.add(0, m)' \
+            '}' | tee "$HOME/.gradle/init.d/central-mirror.gradle"
+
+      - name: Build the TV apps and show what fails
+        run: |
+          set +e
+          sh scripts/build-apk.sh > build.log 2>&1
+          code=$?
+          echo "build exit code: $code"
+          echo "build exit code: $code" >> "$GITHUB_STEP_SUMMARY"
+          n=0
+          while IFS= read -r line; do
+            n=$((n + 1))
+            [ "$n" -gt 80 ] && break
+            line=${line//'%'/'%25'}
+            echo "::error title=compile $n::${line}"
+          done < <(grep -E "^e: |error: |FAILURE:|What went wrong|Execution failed|Caused by:|Unresolved reference|Type mismatch" build.log | cut -c1-900)
+          echo "::notice title=tail::$(tail -5 build.log | cut -c1-200 | tr '\n' ' ')"
+          exit $code
