@@ -220,12 +220,12 @@ class HomeKeepsEveryFeature(unittest.TestCase):
         for i in ("connect-all-go", "studio-cta", "another-go", "help-go"):
             self.assertIn('id="%s"' % i, tiles)
         self.assertIn("Connect everything", tiles)
-        self.assertIn("Design my TV", tiles)
+        self.assertIn("Open your Couch TV site", tiles)
         self.assertIn("Add another TV", tiles)
 
     def test_help_tile_opens_the_website_help_page(self):
         js = open(os.path.join(WEB, "app.js"), encoding="utf-8").read()
-        self.assertIn('var HELP_URL = "https://couchtv.joshuaseage.com/help/";', js)
+        self.assertIn('var HELP_URL = "https://yuliankanters2011-tech.github.io/couch-tv/";', js)
 
     def test_home_is_the_card_and_four_tiles_only(self):
         html = open(os.path.join(WEB, "index.html"), encoding="utf-8").read()

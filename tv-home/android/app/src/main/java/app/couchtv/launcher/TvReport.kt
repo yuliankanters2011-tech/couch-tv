@@ -116,4 +116,10 @@ object TvReport {
         }.getOrNull()
         JSONObject(profile(p, sdk(Build.VERSION.SDK_INT), memoryMb(context), size, model(Build.MODEL), apps(context))).toString()
     }.getOrDefault("{}")
+
+    /** What this TV says about itself when it asks its own server for a link code (AccountLink.linkStart): the same
+     *  shape the page sends with a design fetch (design-code.js tvReport): {v, mem, profile}. */
+    fun reportJson(context: Context): String = runCatching {
+        JSONObject().put("v", BuildConfig.VERSION_NAME).put("mem", memoryMb(context)).put("profile", JSONObject(profileJson(context))).toString()
+    }.getOrDefault("{}")
 }

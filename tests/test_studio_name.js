@@ -31,7 +31,9 @@ ok(/id === "designer" \? "Designs"/.test(app), "Home settings names the section 
 ok(/label: "Turn on designs"/.test(app) && !/label: "Turn on Couch TV Studio"/.test(app), "Turn on designs");
 ok(/key: "dz-switch", label: "Your design", value: "On"/.test(app) && !/classic home/.test(app) && !/label: "Back to the standard home"/.test(app), "one Your design switch, never the classic home");
 ok(/label: "Delete this design"/.test(app) && !/label: "Remove the design I got"/.test(app), "Delete this design");
-ok(/sub: "Type the code from Couch TV Studio on your phone"/.test(app), "Get a design still names the Couch TV Studio website");
+// this fork: the code comes from the owner's own site, never from Couch TV Studio's website
+ok(/sub: "Type the code your own Couch TV site shows for a design"/.test(app), "Get a design names the owner's own site");
+ok(!/couchtv\.joshuaseage\.com|underseage\.studio/.test(app), "the TV page never names Couch TV Studio's website");
 ok(/Open this home in Couch TV Studio/.test(fs.readFileSync(path.join(web, "share-home.js"), "utf8")), "Share this home says Couch TV Studio");
 // the ids, keys and links do not change
 ok(/\["designer", "designer"\]/.test(app), "the section id is still designer");

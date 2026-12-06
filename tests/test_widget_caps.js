@@ -65,7 +65,7 @@ const MENUS = ["Home settings", "Set up from your phone", "Look and scenes", "Yo
   "At home", "Write a note", "From", "Add a list", "Add an item", "Network name", "Password", "Add to the guide", "Add a calendar link", "Allow screen time", "Daily goal"];
 MENUS.forEach((m) => ok(i18n.indexOf('"' + m + '"') >= 0 || appSrc.indexOf('"' + m + '"') >= 0, "the TV has a menu called " + m));
 const SECTIONS = ["Language", "Weather", "Look and scenes", "Apps", "People", "Quick buttons", "Designs", "About"];
-const JARGON = /Open-Meteo|bridge|endpoint|config\.json|apply\.sh|entit(y|ies)|EXIF|RSS|iCal|\.kt\b|\bAPI\b|WebView|launcher|\boption [ABC]\b|couch-tv(?! Studio)/;
+const JARGON = /Open-Meteo|bridge|endpoint|config\.json|apply\.sh|entit(y|ies)|EXIF|RSS|iCal|\.kt\b|\bAPI\b|WebView|launcher|\boption [ABC]\b|couch-tv(?! Studio|\/app)/;
 const NEEDS = ["works", "setup", "computer", "no"];
 CAPS.kinds().forEach((k) => {
   const c = CAPS.get(k), st = c.setup.steps;
@@ -85,7 +85,7 @@ CAPS.kinds().forEach((k) => {
   ["android", "web", "vidaa", "none"].forEach((g) => (st[g] || []).forEach((s) => ok(!/\bLocation\b|Search for a town or city/.test(s), k + " (" + g + "): no step names Location as a place to go on the TV")));
 });
 // a TV with no home computer shows no code under Set up from your phone: its town steps lead with Studio or the account page
-["weather", "surf"].forEach((k) => ["web", "vidaa"].forEach((g) => { const st = CAPS.get(k).setup.steps[g]; ok(/Couch TV Studio/.test(st[0]) && /couchtv\.[a-z]+\.com\/account/.test(st.join(" ")) && !/^Scan the code/.test(st.join("|")) && !/Scan the code with your phone, then/.test(st.join(" ")), k + " " + g + ": town steps lead with Studio or the account page, the code only if shown"); }));
+["weather", "surf"].forEach((k) => ["web", "vidaa"].forEach((g) => { const st = CAPS.get(k).setup.steps[g]; ok(/Couch TV Studio/.test(st[0]) && /couchtv\.[a-z]+\.com\/account|yuliankanters2011-tech\.github\.io\/couch-tv\/app/.test(st.join(" ")) && !/^Scan the code/.test(st.join("|")) && !/Scan the code with your phone, then/.test(st.join(" ")), k + " " + g + ": town steps lead with Studio or the account page, the code only if shown"); }));
 ok(CAPS.steps("surf", "Google TV").join(" ").indexOf("beach town") > 0, "surf: the steps say to pick the nearest beach town");
 ok(CAPS.steps("photo", "Tizen").join(" ").indexOf("web address") > 0 && CAPS.steps("photo", "Google TV").join(" ").indexOf("USB") > 0, "photos: by web address on a Samsung, from USB on a Google TV");
 ok(CAPS.need("aircon", "Tizen") === "computer" && CAPS.need("aircon", "Google TV") === "setup" && CAPS.steps("aircon", "Google TV").join(" ").indexOf("Smart home") > 0, "aircon: set up on a Google TV (Home settings, Smart home), through the home computer on a Samsung");

@@ -40,7 +40,8 @@ assert(/t\("set_more_hint"\)/.test(app), 'the More hint is translated');
   I18N.langs.forEach(function (l) {
     const own = S[l.id].set_phone2_sub_nocode != null ? S[l.id].set_phone2_sub_nocode : (l.base && S[l.base].set_phone2_sub_nocode);
     assert(own, l.id + ' has set_phone2_sub_nocode');
-    assert(/couchtv\.[a-z.]+\/account/.test(own), l.id + ' nocode names the account page');
+    // the original names its account page (couchtv.<site>/account); this fork names the app on its own site
+    assert(/couchtv\.[a-z.]+\/account|yuliankanters2011-tech\.github\.io\/couch-tv\/app/.test(own), l.id + ' nocode names the account page');
     assert(!/Scan|扫描/i.test(own), l.id + ' nocode text never says scan');
   });
 })();

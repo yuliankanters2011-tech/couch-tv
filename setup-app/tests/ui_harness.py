@@ -78,6 +78,7 @@ class Harness:
             json.dump(self.stub, f)
             f.close()
             env["COUCHTV_SETUP_STUDIO_STUB"] = f.name
+            env["COUCHTV_SETUP_STUDIO_URL"] = "https://studio.example"
         else:
             env["COUCHTV_SETUP_STUDIO_STUB"] = ""
             env["COUCHTV_SETUP_STUDIO"] = "off"      # linking is on in every build now; these pages test the page with it off
@@ -181,7 +182,7 @@ def stub_account(name="Sam", design="Couch Original", home=None):
             "/v1/setup/tv": {"tv_id": "tv_abc123", "link": LINK, "code": "CTV1-ABCD", "design": design, "home": home},
             "/v1/setup/done": {"ok": True},
             "/v1/setup/device": {"device_code": "d" * 43, "user_code": "ABCD-EFGH", "interval": 2,
-                                 "verify": "https://couchtv.joshuaseage.com/link-setup"},
+                                 "verify": "https://studio.example/link-setup"},
             "/v1/setup/device/poll": {"token": "T" * 40, "account": {"email": "s***@example.test", "name": name, "design": design}}}
 
 

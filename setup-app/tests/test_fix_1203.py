@@ -200,7 +200,7 @@ class Loopback(unittest.TestCase):
         cls.srv.shutdown()
         cls.srv.server_close()
 
-    def call(self, path, body=None, origin="https://couchtv.joshuaseage.com", method=None, host=None):
+    def call(self, path, body=None, origin="https://yuliankanters2011-tech.github.io", method=None, host=None):
         req = urllib.request.Request(f"http://127.0.0.1:{self.srv.server_address[1]}{path}", method=method or ("POST" if body is not None else "GET"),
                                      data=json.dumps(body).encode() if body is not None else None,
                                      headers={"Content-Type": "application/json", **({"Origin": origin} if origin else {}), **({"Host": host} if host else {})})
@@ -213,7 +213,7 @@ class Loopback(unittest.TestCase):
     def test_hello_and_send_from_the_site(self):
         code, j, h = self.call("/v1/hello")
         self.assertEqual((code, j["setup"]), (200, True))
-        self.assertEqual(h["Access-Control-Allow-Origin"], "https://couchtv.joshuaseage.com")
+        self.assertEqual(h["Access-Control-Allow-Origin"], "https://yuliankanters2011-tech.github.io")
         code, j, _ = self.call("/v1/send-now", {"tv_name": "Spare bedroom"})
         self.assertEqual((code, j["state"]), (200, "asked"))
 
@@ -223,7 +223,7 @@ class Loopback(unittest.TestCase):
         self.assertEqual(h["Access-Control-Allow-Private-Network"], "true")
 
     def test_other_sites_and_no_origin_are_refused(self):
-        for o in ("https://evil.example", "https://couchtv.joshuaseage.com.evil.example", None):
+        for o in ("https://evil.example", "https://yuliankanters2011-tech.github.io.evil.example", "https://couchtv.joshuaseage.com", None):
             code, j, _ = self.call("/v1/send-now", {"tv_name": "Lounge"}, origin=o)
             self.assertEqual((code, j["state"]), (403, "refused"))
 

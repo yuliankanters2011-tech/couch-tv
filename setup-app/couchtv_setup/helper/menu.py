@@ -10,7 +10,7 @@ Items: {"id", "label", "enabled", "checked"} or {"id": "-"} for a separator. Lin
 
 KIND_NAMES = {"android": "Google TV", "samsung": "Samsung", "lg": "LG", "roku": "Roku", "fire": "Fire TV", "vidaa": "VIDAA",
               "panasonic": "Panasonic", "philips": "Philips", "vizio": "VIZIO", "tivo": "TiVo OS"}
-STUDIO_URL = "https://couchtv.joshuaseage.com"
+STUDIO_URL = "https://yuliankanters2011-tech.github.io/couch-tv/app/"   # this fork: the person's own Couch TV site
 
 
 def _link_row(tv, state):
@@ -103,7 +103,7 @@ def build(state):
     if state.get("bridge_note"):
         items.append({"id": "bridgenote", "label": state["bridge_note"], "enabled": False})
     items += [{"id": "-"},
-              {"id": "studio", "label": "Open Couch TV Studio", "enabled": True},
+              {"id": "studio", "label": "Open your Couch TV site", "enabled": True},
               {"id": "setup", "label": "Add or change a TV...", "enabled": True},
               {"id": "autostart", "label": "Start with this computer", "enabled": True, "checked": bool(state.get("autostart"))}]
     if (state.get("awake") or {}).get("needed"):

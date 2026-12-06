@@ -941,6 +941,38 @@
     keep("tvhome.people.order", { ids: r.people.map(function (p) { return p.id; }), pending: false });
     keepHome(r);
     applyAccountNowPlaying(pack.details);
+    applyAccountApps(pack.tv && pack.tv.apps);
+    return true;
+  }
+  // This fork (docs/CLOUD.md): the apps of this TV as its account arranged them, sent with a design: the ones
+  // it hides are hidden at once, the ones in its order go to the front of the dock in that order, and the rest
+  // stay as this TV arranges them. Only what the account set is applied, so a pack without it leaves this TV's
+  // own order and hidden apps alone.
+  var ACCOUNT_APPS_KEY = "tvhome.apps.account";   // the account's order, until this TV's own apps and order are known
+  function applyAccountApps(apps) {
+    if (!apps || typeof apps !== "object") return false;
+    if (Array.isArray(apps.hidden)) setHidden(apps.hidden.filter(function (p) { return typeof p === "string"; }));
+    if (Array.isArray(apps.order) && apps.order.length) {
+      var first = [];
+      apps.order.forEach(function (p) { if (typeof p === "string" && first.indexOf(p) < 0) first.push(p); });
+      // a pack is often taken before this TV's apps and order are loaded (and the home restarts after one):
+      // the order is worked out at the next draw, when they are known
+      keep(ACCOUNT_APPS_KEY, { order: first });
+    }
+    return true;
+  }
+  // The account's order, worked out once: the account's apps first, in its order, then the dock as this TV
+  // has it. Kept through the bridge and on this TV, like an order made with the remote.
+  function accountAppsNow() {
+    var a = kept(ACCOUNT_APPS_KEY);
+    if (!a || !Array.isArray(a.order) || !a.order.length) return false;
+    keep(ACCOUNT_APPS_KEY, null);
+    var first = a.order.filter(function (p) { return typeof p === "string"; });
+    var arr = arrangeItems(), rest = arr.items.map(function (it) { return it.package; }).filter(function (p) { return first.indexOf(p) < 0; });
+    // all the account's apps sit before the line, then the dock as it was: arrangeItems() counts those this
+    // TV shows and keeps the dock's size
+    data.order = { saved: true, line: first.length + arr.line, packages: first.concat(rest) };
+    persistOrder();
     return true;
   }
   // The account's Now playing card switch (watching.md nowplaying, route a). Applied when the account's choice changes; a change made
@@ -7257,16 +7289,11 @@
   // that one server for the code typed here; nothing connects to the TV. English only for now (needs i18n).
   function designCodeRows(rows) {
     if (typeof CouchDesignCode === "undefined" || !CouchDesignCode.base()) return;
-    rows.push({ kind: "input", key: "design-get", label: "Get a design", sub: "Type the code from Couch TV Studio on your phone", act: function () {
+    rows.push({ kind: "input", key: "design-get", label: "Get a design", sub: "Type the code your own Couch TV site shows for a design", act: function () {
       typeDesignCode("");
     } });
-    // the fewest presses on the TV: scan, choose on the phone, press Send to my TV (no typing here).
-    // Right under Get a design, so the rows above stay where Couch TV Studio's pictured steps show them.
-    if (CouchDesignCode.openInbox && window.TVQR) rows.push({ kind: "nav", key: "design-phone", label: "Get a design from your phone",
-      sub: "Scan a code with your phone and choose a design there. No typing on the TV", act: openPhoneInbox });
-    // the first-run Make it yours card, again
-    if (window.TVQR) rows.push({ kind: "action", key: "design-makeit", label: "Make it yours", sub: "Show the address and code to design your own screen on your phone",
-      act: function () { closeSettings(); setTimeout(function () { makeitOpen(true); }, 0); } });
+    // (this fork has no phone inbox: a design goes to the linked TV from the account, or by typing its code)
+    // (and no second row for the card: Open the designer, below, shows it)
   }
   // A design got by code is kept on this TV until it is deleted here, whether designs are on or off
   // (it used to be hidden while they were off, so deleting it meant turning it back on first).
@@ -7363,7 +7390,7 @@
   // the 10 letters are in; OK then shows it big on a Check page before anything is sent. Case, spaces
   // and the dash do not matter.
   function typeDesignCode(value) {
-    startTyping({ label: "Type the code from Couch TV Studio (like ABCDE-FGHJK). The dash is not needed.", value: value || "", code: true,
+    startTyping({ label: "Type the code your own Couch TV site shows (like ABCDE-FGHJK). The dash is not needed.", value: value || "", code: true,
       live: showCodeSoFar, submit: checkDesignCode });
     showCodeSoFar(value || "");
   }
@@ -7593,19 +7620,139 @@
     var u = CouchDesignCode.undoHeld && CouchDesignCode.undoHeld();
     if (u) rows.push({ kind: "action", key: "dz-undo", label: "Undo the new design", sub: "Puts back what this TV had before " +
       (u.title ? "“" + u.title + "”" : "the design") + " came from your account", act: undoAccountDesign });
-    if (!CouchDesignCode.linked()) return;
+    if (!CouchDesignCode.linked()) {
+      // this fork: link the TV to the account on its owner's own site (a code on the screen, entered there)
+      if (TV && typeof TV.accountLinkStart === "function") rows.push({ kind: "action", key: "dz-link", label: t("link_tv_label"), sub: t("link_tv_sub"), act: openLinkTv });
+      return;
+    }
     if (inboxCan()) rows.push(inboxRow("dz-inbox-now"));
     var asking = UNLINK_ASK && Date.now() - UNLINK_ASK < 15000;
     rows.push({ kind: "action", key: "dz-unlink", label: asking ? "Press OK again to unlink" : "Unlink this TV from your account",
-      sub: asking ? "This TV stops getting designs your Couch TV Studio account sends. What is on it now stays." :
-        "Linked to your Couch TV Studio account. New designs you send come straight here.",
+      sub: asking ? "This TV stops getting designs your account sends. What is on it now stays." :
+        "Linked to your account. New designs you send come straight here.",
       act: function () {
         if (!(UNLINK_ASK && Date.now() - UNLINK_ASK < 15000)) { UNLINK_ASK = Date.now(); return; }
         UNLINK_ASK = 0;
         CouchDesignCode.unlink();
         inboxStop();
-        SET.msg = "This TV is no longer linked to your account."; SET.keyFocus = "dz-share";
+        SET.msg = "This TV is no longer linked to your account."; SET.keyFocus = "dz-link";
       } });
+  }
+  // ---- Link this TV (this fork): a code on the screen, entered on the owner's own site ----
+  // The launcher asks its own server for the code and polls it (AccountLink.kt, TVOS.accountLinkStart and
+  // TVOS.accountLinkPoll); the page only draws what it is told and never sees the device code or the link.
+  // The QR carries the address the server gave (the site's app with the code in it) and nothing else.
+  var LINK = null;   // { state: "starting" | "waiting" | "failed" | "expired" | "done", box, timer, user_code, verify, every, until, name, error }
+  function linkJson(raw) { try { var j = typeof raw === "string" ? JSON.parse(raw) : raw; return j && typeof j === "object" && !Array.isArray(j) ? j : null; } catch (e) { return null; } }
+  function linkDraw() {
+    var L = LINK;
+    if (!L || !L.box) return;
+    var box = L.box, col = document.createElement("div"), qr = null;
+    box.innerHTML = "";
+    col.setAttribute("style", "max-width:46rem");
+    var add = function (txt, css) { var n = document.createElement("div"); n.textContent = txt; n.setAttribute("style", css); col.appendChild(n); };
+    var say = "margin-top:1.25rem;font-size:1.75rem;line-height:2.375rem;color:rgba(255,255,255,0.82)";
+    add(t("link_tv_title"), "font-size:3rem;line-height:3.75rem;font-weight:700");
+    if (L.state === "starting") add(t("link_tv_starting"), say);
+    else if (L.state === "waiting") {
+      qr = document.createElement("div");
+      qr.setAttribute("style", "flex:none;padding:1.25rem;border-radius:1.5rem;background:#fff");
+      try { qr.appendChild(window.TVQR.svg(L.verify, 420)); } catch (e) { qr.style.display = "none"; }
+      add(t("link_tv_how", { url: L.verify.replace(/^https:\/\//, "").replace(/#.*$/, "") }), say);
+      add(L.user_code, "margin-top:1.5rem;font-size:4.5rem;line-height:5.5rem;font-weight:700;letter-spacing:0.08em;font-variant-numeric:tabular-nums");
+      add(t("link_tv_wait"), "margin-top:1.25rem;font-size:1.5rem;line-height:2.125rem;color:rgba(255,255,255,0.82)");
+    } else if (L.state === "failed") add(L.error === "noserver" ? t("link_tv_no_server") : t("link_tv_fail"), say);
+    else if (L.state === "expired") add(t("link_tv_expired"), say);
+    else if (L.state === "done") add(t("link_tv_done", { name: L.name }), say);
+    add(t("link_tv_close"), "margin-top:1.5rem;font-size:1.4375rem;color:rgba(255,255,255,0.6)");
+    if (qr) box.appendChild(qr);
+    box.appendChild(col);
+  }
+  function linkPollSoon() {
+    var L = LINK;
+    if (!L) return;
+    clearTimeout(L.timer);
+    L.timer = setTimeout(function () {
+      if (LINK !== L || L.state !== "waiting") return;
+      var asked = false;
+      try { asked = TV && typeof TV.accountLinkPoll === "function" && TV.accountLinkPoll() !== false; } catch (e) { asked = false; }
+      if (!asked) linkPollSoon();   // the launcher was still busy with the last look: ask again in a moment
+    }, Math.max(2, L.every || 3) * 1000);
+  }
+  // the launcher's answer to TVOS.accountLinkStart
+  function linkStarted(raw) {
+    var L = LINK;
+    if (!L || L.state !== "starting") return;
+    var j = linkJson(raw);
+    if (!j || j.ok !== true || typeof j.user_code !== "string" || typeof j.verify !== "string" || !/^https:\/\//.test(j.verify)) {
+      L.state = "failed"; L.error = j && j.error === "noserver" ? "noserver" : "error";
+      linkDraw();
+      return;
+    }
+    L.state = "waiting"; L.user_code = j.user_code; L.verify = j.verify;
+    L.every = Math.max(2, Math.min(10, Math.round(Number(j.interval) || 3)));
+    L.until = Date.now() + Math.max(60, Math.round(Number(j.expires_in) || 900)) * 1000;
+    linkDraw();
+    linkPollSoon();
+  }
+  // the launcher's answer to TVOS.accountLinkPoll
+  function linkPolled(raw) {
+    var L = LINK;
+    if (!L || L.state !== "waiting") return;
+    var j = linkJson(raw), st = j && j.state;
+    if (st === "pending" && Date.now() < L.until) { linkPollSoon(); return; }
+    if (st === "linked") {
+      L.state = "done"; L.name = String(j.name || "").slice(0, 40);
+      clearTimeout(L.timer);
+      linkDraw();
+      // a linked TV with no design yet gets the Make it yours card, as a TV linked any other way does
+      if (kept(MAKEIT_KEY) == null && !makeitDesigned() && !kidsOn()) makeitDue();
+      if (zone === "settings") renderSettings();
+      return;
+    }
+    clearTimeout(L.timer);
+    L.state = st === "expired" || Date.now() >= L.until ? "expired" : "failed";
+    linkDraw();
+  }
+  function linkKey(e) {
+    if (!LINK) return;
+    e.preventDefault(); e.stopImmediatePropagation();
+    var k = e.key;
+    if (k === "Enter" || k === "Escape" || k === "Backspace" || k === "GoBack" || k === "BrowserBack" || e.keyCode === 23 || e.keyCode === 27 || e.keyCode === 8 || e.keyCode === 10009 || e.keyCode === 461) linkClose();
+  }
+  function openLinkTv() {
+    if (LINK) return;
+    var box = document.createElement("div");
+    box.className = "link-tv";
+    box.setAttribute("role", "dialog");
+    box.setAttribute("style", "position:fixed;top:0;right:0;bottom:0;left:0;z-index:1000;display:flex;align-items:center;justify-content:center;gap:5rem;padding:5rem;background:#08090c;color:#fff;font-family:Inter, sans-serif");
+    document.body.appendChild(box);
+    LINK = { state: "starting", box: box, timer: 0, name: "", error: "" };
+    window.addEventListener("keydown", linkKey, true);
+    linkDraw();
+    // the launcher answers false while it is still busy with the last look (it does one at a time): ask again in a
+    // moment; only when it never takes the request, or there is no launcher, is this a failure
+    var tries = 0;
+    (function ask() {
+      var asked = false;
+      try { asked = TV && typeof TV.accountLinkStart === "function" && TV.accountLinkStart() !== false; } catch (e) { asked = false; }
+      if (asked || !LINK) return;
+      if (tries++ < 10) { setTimeout(ask, 500); return; }
+      LINK.state = "failed"; LINK.error = "error"; linkDraw();
+    })();
+  }
+  function linkClose() {
+    var L = LINK;
+    if (!L) return false;
+    clearTimeout(L.timer);
+    window.removeEventListener("keydown", linkKey, true);
+    if (L.box && L.box.parentNode) L.box.parentNode.removeChild(L.box);
+    LINK = null;
+    if (zone === "settings") renderSettings();
+    else { startFocus(); paintFocus(); }
+    // the welcome's first choice came here: the one other first-run question follows, as after any answer
+    if (kept(WELCOME_KEY) === "link") setTimeout(homeAsk, 800);
+    return true;
   }
   // ---- Designs (designer-gate.js, Couch TV Studio designs): opt in, and one step back to the standard home ----
   // English only for now, like the rows above (needs i18n). The section's name is the product's.
@@ -7679,7 +7826,15 @@
     if (on && has && !held && CFG.design && LOOP) rows.push({ kind: "action", key: "dz-loop", label: "Your design", sub: "Designs show in the Night, Classic and OLED looks. Switch to Night to see it",
       act: function () { ST.look = "night"; keep("tvhome.look", "night"); saveSettings(); restart(); } });
     designCodeRows(rows);
-    rows.push({ kind: "action", key: "dz-share", label: "Open this home in Couch TV Studio", sub: "Change it on your phone or computer. Names, photos, places, keys and calendar links stay on this TV.", act: shareHome });
+    // this fork: the designer is the one on the owner's own site, signed in to the account this TV is linked
+    // to (nothing of this home is uploaded anywhere)
+    rows.push({ kind: "action", key: "dz-designer", label: t("site_designer_label"), sub: t("site_designer_sub", { url: MAKEIT_URL.replace(/^https:\/\//, "") }),
+      act: function () {
+        // a change made in Home settings (the design switch, a design deleted) restarts the home when it closes:
+        // the card then comes right after that restart, so OK on this row always shows it
+        if (SET.dirty) { keep(MAKEIT_NOW_KEY, "1"); closeSettings(); return; }
+        closeSettings(); setTimeout(function () { makeitOpen(true); }, 0);
+      } });
     accountRows(rows);
     // (the Commute's Where to is its own page now, Widgets on this home; tvhome.commute stays the 0.13.8 fallback)
     if (on && CFG.design) widgetRows(rows);   // each widget on the design with settings of its own
@@ -8784,7 +8939,7 @@
   // always was). Back counts as Couch Original. Once answered it never comes back.
   // "tvhome.welcome": "ask" while it is due, else what closed it ("code", "original", "settings"), or
   // "set" for a TV that was already set up when this version first ran (an update never shows it).
-  var WELCOME_KEY = "tvhome.welcome", STUDIO_SITE = "couchtv.joshuaseage.com", wi = 0;
+  var WELCOME_KEY = "tvhome.welcome", STUDIO_SITE = "yuliankanters2011-tech.github.io/couch-tv/app", wi = 0;
   // When the welcome was answered (ms). A design code applied from it starts the home again (design.js reloads
   // the page), and that new start has no welcomeSeen: without this the update question came up behind "Use this
   // design?" (the TCL, 23 Nov 2026). For WELCOME_CALM_MS after the answer a start keeps the question back until
@@ -8855,7 +9010,8 @@
     renderWelcome();
   }
   function renderWelcome() {
-    var items = [[ICONS.designer, t("welcome_code"), t("welcome_code_sub")], [ICONS.apps, t("welcome_original"), t("welcome_original_sub")]];
+    // this fork: the first thing a new TV does is link it to the account on its owner's own site
+    var items = [[ICONS.designer, t("link_tv_label"), t("link_tv_sub")], [ICONS.apps, t("welcome_original"), t("welcome_original_sub")]];
     $("welcome-picks").innerHTML = items.map(function (it, i) {
       return '<div class="wpick' + (i === wi ? " focus" : "") + '" role="button" data-wpick="' + i + '"><i>' + it[0] + "</i><b>" +
         esc(it[1]) + "</b><small>" + esc(it[2]) + "</small></div>";
@@ -8887,14 +9043,9 @@
   function welcomeChoose(i) {
     if (zone !== "welcome") return;
     if (i === 0) {
-      // the same Get a design typing box as Settings, More, Designs (and Back there shows Get a
-      // design from your phone right under it)
-      welcomeClose("code");
-      openSettings();
-      var at = secIndex("designer");
-      if (at >= 0) SET.sec = at;
-      SET.col = "rows"; SET.keyFocus = "design-get"; SET.ri = 0;
-      typeDesignCode("");
+      // this fork: link the TV first; the design comes from the account afterwards
+      welcomeClose("link");
+      openLinkTv();
       return;
     }
     welcomeClose("original");
@@ -8916,10 +9067,11 @@
   // The card is built only when it is shown and taken out of the page when it closes, so a TV that never
   // shows it pays for none of it. No blur, no animation. The QR is drawn here (qr.js): it carries the address
   // below and nothing else, no code, token, device id or any personal data.
-  // The address is this one constant. Its /go page must send someone signed in with a linked TV to
-  // the editor (/design/) and everyone else to /get/ before a release that shows this card (coord notes).
-  var MAKEIT_URL = "https://couchtv.joshuaseage.com/go";
+  // The address is this one constant: this fork's own site, the app with the account and the designer
+  // (docs/CLOUD.md). It carries nothing else, no code, token, device id or any personal data.
+  var MAKEIT_URL = "https://yuliankanters2011-tech.github.io/couch-tv/app/";
   var MAKEIT_KEY = "tvhome.makeit";   // "due" until it is shown, then "done"
+  var MAKEIT_NOW_KEY = "tvhome.makeit.now";   // "1": Open the designer was pressed while Home settings had a change to apply (the home restarts first)
   var MAKEIT_CALM = (MOCK || PREVIEW) && /[?&]makeitcalm=(\d+)/.test(Q) ? +RegExp.$1 : 3000;   // the wait for a calm home
   var MAKEIT_AWAY = 180000;   // nobody pressed anything: it goes by itself, so the remote is never held
   var makeitWait = 0, makeitAway = 0, makeitPrev = null;
@@ -8981,6 +9133,15 @@
     makeitOpen(false);
   }
   function makeitUp() { return zone === "makeit"; }
+  // Open the designer was pressed while Home settings had a change to apply: the home restarted, and the
+  // card comes as soon as the home is in front (never over the welcome, a question or a kids profile)
+  function makeitAsked(tries) {
+    if (!kept(MAKEIT_NOW_KEY)) return;
+    if (kidsOn() || (tries || 0) > 30) { keep(MAKEIT_NOW_KEY, null); return; }
+    if (zone !== "grid" && zone !== "shelf" && zone !== "people" && zone !== "quick") { setTimeout(function () { makeitAsked((tries || 0) + 1); }, 1000); return; }
+    keep(MAKEIT_NOW_KEY, null);
+    makeitOpen(true);
+  }
   function makeitOpen(manual) {
     if (zone === "makeit" || !window.TVQR) return;
     makeitPrev = { zone: zone, s: s, g: g };
@@ -10472,6 +10633,7 @@
           var lo = kept("tvhome.order.tv");
           if (lo && lo.packages) data.order = { saved: true, line: lo.line, packages: lo.packages };
         }
+        accountAppsNow();   // this fork: the account's order for this TV's apps, now that both are known
         reportApps();
         detectNew();
         status(data.bridge ? "" : t("computer_quiet"), true);
@@ -11272,7 +11434,7 @@
   }
   // the native side calls these
   // Home on the remote also re-reads the lists, so an order arranged on the phone shows straight away
-  window.tv = { back: function () { if (window.CouchAsk && window.CouchAsk.back && window.CouchAsk.back()) return; if (typeof CouchShare !== "undefined" && CouchShare.close()) return; if (typeof CouchDesign !== "undefined" && CouchDesign.back && CouchDesign.back()) return; if (idleAmbientActive) { setIdleAmbient(false); resetSmartIdle(); return; } if (idlePhotoInput(null)) return; goHome(); resetIdlePhoto(); resetSmartIdle(); },
+  window.tv = { back: function () { if (LINK && linkClose()) return; if (window.CouchAsk && window.CouchAsk.back && window.CouchAsk.back()) return; if (typeof CouchShare !== "undefined" && CouchShare.close()) return; if (typeof CouchDesign !== "undefined" && CouchDesign.back && CouchDesign.back()) return; if (idleAmbientActive) { setIdleAmbient(false); resetSmartIdle(); return; } if (idlePhotoInput(null)) return; goHome(); resetIdlePhoto(); resetSmartIdle(); },
     home: function () { forgetFocus(); updFront(); if (zone === "welcome") return;   // the first-run welcome stays until it is answered
       if (zone === "makeit") { makeitClose(); return; }
       clipWake(); if (idleAmbientActive) { setIdleAmbient(false); resetSmartIdle(); return; } if (idlePhotoInput(null)) return; if (zone === "settings") closeSettings(); else goHome(); refresh(); resetIdlePhoto(); resetSmartIdle(); },
@@ -11313,6 +11475,9 @@
     calendarText: function (id, ok, text) { calendarText(id, ok, text); },
     setupDesign: function () { setupDesign(); ACCT_INBOX.stopped = false; inboxArm(); makeitLinkArrived(); makeitWindowStart(); },   // Setup brings its own design; the inbox keeps its times
     accountInbox: function (raw) { accountInbox(raw); },
+    // linking this TV to an account on its owner's own site (AccountLink.kt): the answers to TVOS.accountLinkStart and TVOS.accountLinkPoll
+    accountLinkStarted: function (raw) { linkStarted(raw); },
+    accountLinkPolled: function (raw) { linkPolled(raw); },
     // the Connect 10 pool's readings, or an action's answer (AccountLink.kt pool), lane C
     accountPool: function (raw) { poolAnswer(raw); },
     // words typed on the phone remote (Type on the TV) when the TV app cannot press keys (the on-TV app
@@ -12300,6 +12465,7 @@
     remindersInit();
     welcomeStart(freshTv);   // a TV never set up: the first-run welcome, over everything else
     makeitSchedule(MAKEIT_CALM);   // the Make it yours card, if it was due and never showed
+    if (kept(MAKEIT_NOW_KEY)) setTimeout(function () { makeitAsked(0); }, MAKEIT_CALM);   // Open the designer, asked for before the home restarted
     setupDesign();           // Couch TV Setup's design code, if it brought one: no typing
     accountNewNotice();      // a design the account just sent: say so once, with where Undo is
     // Couch TV Setup asked for a look while the page was starting (a cold start): do it now that the page is ready
@@ -12360,6 +12526,7 @@
       if (lo && lo.packages) data.order = { saved: true, line: lo.line, packages: lo.packages };
     }
     if (TV) data.apps = sortApps(nativeApps() || []);
+    if (OFFLINE) accountAppsNow();   // this fork: the account's order for this TV's apps (a home with a bridge does it in refresh())
     if (cached || TV) { render(); mark("home-painted-from-cache"); }
     if (LOOP) document.querySelector(".top-left").appendChild($("np"));   // Loop: one line at the top left, under the people
     else if (NIGHT) $("np-slot").appendChild($("np"));   // Now playing: the first card of the row

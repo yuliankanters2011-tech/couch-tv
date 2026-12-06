@@ -155,7 +155,8 @@ class Safety(unittest.TestCase):
     def test_dev_origins_only_with_the_env_var(self):
         with mock.patch.dict(os.environ, {"COUCHTV_SETUP_DEV": ""}):
             self.assertFalse(direct.origin_ok("http://localhost:8787"))
-            self.assertTrue(direct.origin_ok("https://couchtv.joshuaseage.com"))
+            self.assertTrue(direct.origin_ok("https://yuliankanters2011-tech.github.io"))
+            self.assertFalse(direct.origin_ok("https://couchtv.joshuaseage.com"))
         with mock.patch.dict(os.environ, {"COUCHTV_SETUP_DEV": "1"}):
             self.assertTrue(direct.origin_ok("http://localhost:8787"))
 
@@ -163,7 +164,7 @@ class Safety(unittest.TestCase):
         srv, _port = direct.start({"known": lambda: KNOWN, "identity": lambda: None}, "0", ports=(0,))[:2]
         try:
             port = srv.server_address[1]
-            head = b"POST /v1/send-now HTTP/1.1\r\nHost: 127.0.0.1\r\nOrigin: https://couchtv.joshuaseage.com\r\n"
+            head = b"POST /v1/send-now HTTP/1.1\r\nHost: 127.0.0.1\r\nOrigin: https://yuliankanters2011-tech.github.io\r\n"
             for raw in (head + b"Content-Length: -5\r\n\r\n", head + b"Content-Length: 4000\r\n\r\n" + b"[" * 4000):
                 s = socket.create_connection(("127.0.0.1", port), timeout=5)
                 s.sendall(raw)

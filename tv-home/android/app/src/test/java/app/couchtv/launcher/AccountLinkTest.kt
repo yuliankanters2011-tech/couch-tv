@@ -82,7 +82,8 @@ class AccountLinkTest {
 
     // The answer exactly as Studio's setup API was built (DREAM-SETUP-BUILD.md, "TV inbox", 24 Nov 2026):
     // GET /v1/setup/inbox, Bearer link, {items: [{code, title, sent_at}], poll: 60}, newest last, at most 5,
-    // each item handed out once; 401 {"error": "unlinked"} means stop and forget the link.
+    // each item handed out once; 401 {"error": "unlinked"} means stop and forget the link. This fork's own
+    // server (GET /v1/tv/inbox) answers the same shape without sent_at.
     @Test fun inboxAsStudioBuiltIt() {
         val older = "CTV1-" + "Q".repeat(43)
         val newest = "CTV1-" + "r".repeat(42) + "9"
@@ -98,21 +99,97 @@ class AccountLinkTest {
         assertEquals("unlinked", AccountLink.readInbox(401, """{"error":"unlinked"}""", null).getString("state"))
         assertEquals("unlinked", AccountLink.readInbox(401, "", null).getString("state"))
         assertEquals(90L, AccountLink.readInbox(429, """{"error":"slow_down","retry_after":90}""", "90").getLong("wait"))
-        assertEquals("https://couchtv.joshuaseage.com", AccountLink.STUDIO)
-        // a build made without -PstudioTestUrl (every release and every normal debug build) asks Couch TV Studio itself
-        if (BuildConfig.STUDIO_TEST.isEmpty()) assertEquals(AccountLink.STUDIO, AccountLink.studio())
-        // a normal build keeps its config; a debug build with a test site points design_store at it (never the live store)
-        if (BuildConfig.STUDIO_TEST.isEmpty()) assertNull(AccountLink.testStoreBase())
-        assertNull(AccountLink.testStoreBase(AccountLink.STUDIO))
-        assertEquals("http://127.0.0.1:5571", AccountLink.testStoreBase("http://127.0.0.1:5571"))
-        assertNull(AccountLink.testStoreBase("http://127.0.0.1"))
-        assertNull(AccountLink.testStoreBase("http://localhost:5571"))
-        assertEquals("https://test.example.org", AccountLink.testStoreBase("https://test.example.org"))
-        assertNull(AccountLink.testStoreBase("http://tv-test.example:8080"))
+    }
+
+    // ---- this fork: the TV's own server, named by the site (docs/CLOUD.md) ----
+    @Test fun theServerIsTheOneTheSiteNames() {
+        assertEquals("https://yuliankanters2011-tech.github.io/couch-tv/", AccountLink.SITE)
+        assertEquals("https://couch-tv-cloud.example.workers.dev", AccountLink.readServer("""{"api":"https://couch-tv-cloud.example.workers.dev"}"""))
+        assertEquals("https://couch-tv-cloud.example.workers.dev", AccountLink.readServer("""{"api":"  https://Couch-TV-Cloud.Example.Workers.dev  "}"""))
+        for (bad in listOf(null, "", "{}", "not json", """{"api":""}""", """{"api":"http://couch-tv-cloud.example.workers.dev"}""",
+            """{"api":"https://couch-tv-cloud.example.workers.dev/"}""", """{"api":"https://couch-tv-cloud.example.workers.dev/v1"}""",
+            """{"api":"https://user@couch-tv-cloud.example.workers.dev"}""", """{"api":"https://couch tv.workers.dev"}""",
+            """{"api":"https://couch-tv-cloud.example.workers.dev\"}"""))
+            assertNull(bad.toString(), AccountLink.readServer(bad))
+        val kv = Mem()
+        assertNull("nothing known yet", AccountLink.serverCached(kv))
+        assertFalse("and never looked up", AccountLink.lookedUp(kv, 1000L))
+        kv.put("server", "tampered value")
+        assertNull(AccountLink.serverCached(kv))
+        // a build made without -PstudioTestUrl (every release and every normal debug build) has no server until one is kept
+        if (BuildConfig.STUDIO_TEST.isEmpty()) assertEquals("", AccountLink.studio(kv))
+        kv.put("server", "https://couch-tv-cloud.example.workers.dev")
+        kv.put("server_at", System.currentTimeMillis().toString())   // looked up just now: no call to the site
+        if (BuildConfig.STUDIO_TEST.isEmpty()) assertEquals("https://couch-tv-cloud.example.workers.dev", AccountLink.studio(kv))
+    }
+
+    @Test fun aLookupIsRememberedForATenMinutes() {
+        val kv = Mem()
+        kv.put("server_at", "1000000")
+        assertTrue(AccountLink.lookedUp(kv, 1000000L))
+        assertTrue(AccountLink.lookedUp(kv, 1000000L + AccountLink.LOOKUP_KEEP_MS - 1))
+        assertFalse(AccountLink.lookedUp(kv, 1000000L + AccountLink.LOOKUP_KEEP_MS))
+        assertFalse("a clock that moved back says nothing", AccountLink.lookedUp(kv, 999000L))
+        assertFalse(AccountLink.lookedUp(kv, 0L))
+    }
+
+    // a debug build with a test site points design_store at it; nothing else ever does
+    @Test fun onlyATestSiteGoesIntoThePageConfig() {
+        assertTrue(AccountLink.testSiteOk("https://test.example.org"))
+        assertTrue(AccountLink.testSiteOk("http://127.0.0.1:5571"))
+        assertFalse(AccountLink.testSiteOk("http://127.0.0.1"))
+        assertFalse(AccountLink.testSiteOk("http://localhost:5571"))
+        assertFalse(AccountLink.testSiteOk("http://tv-test.example:8080"))
+        assertFalse(AccountLink.testSiteOk(""))
         assertEquals("", AccountLink.testStoreLine(null))
         assertTrue(AccountLink.testStoreLine("http://127.0.0.1:5571").contains("design_store: \"http://127.0.0.1:5571\""))
-        // the pool call follows the same switch (S8)
-        assertEquals(AccountLink.studio() + "/v1/setup/pool", AccountLink.poolUrl())
+    }
+
+    // ---- linking this TV itself: the page sees a code and an address, never the device code or the link ----
+    @Test fun linkStartTakesOnlyExactShapes() {
+        val dev = "d".repeat(43)
+        val ok = """{"user_code":"ABCD-EFGH","device_code":"$dev","verify":"https://yuliankanters2011-tech.github.io/couch-tv/app/#link=ABCD-EFGH","interval":3,"expires_in":900}"""
+        val r = AccountLink.readLinkStart(200, ok)
+        assertTrue(r.getBoolean("ok"))
+        assertEquals("ABCD-EFGH", r.getString("user_code"))
+        assertEquals("https://yuliankanters2011-tech.github.io/couch-tv/app/#link=ABCD-EFGH", r.getString("verify"))
+        assertEquals(3L, r.getLong("interval"))
+        assertEquals(900L, r.getLong("expires_in"))
+        assertEquals(setOf("ok", "user_code", "verify", "interval", "expires_in"), r.keys().asSequence().toSet())
+        for (bad in listOf(null, "", "not json", """{"user_code":"ABCD-EFGH"}""",
+            """{"user_code":"abcd-efgh","device_code":"$dev","verify":"https://x.example/app/#link=ABCD-EFGH"}""",
+            """{"user_code":"ABCD-EFGH","device_code":"short","verify":"https://x.example/app/#link=ABCD-EFGH"}""",
+            """{"user_code":"ABCD-EFGH","device_code":"$dev","verify":"http://x.example/app/#link=ABCD-EFGH"}""",
+            """{"user_code":"ABCD-EFGH","device_code":"$dev","verify":"https://x.example/other/#link=ABCD-EFGH"}""",
+            """{"user_code":"ABCD-EFGH","device_code":"$dev","verify":"https://x.example/app/#link=ABCD-EFG"}"""))
+            assertEquals(bad.toString().take(40), """{"ok":false,"error":"error"}""", AccountLink.readLinkStart(200, bad).toString())
+        assertEquals("""{"ok":false,"error":"error"}""", AccountLink.readLinkStart(429, ok).toString())
+        // numbers out of range are brought back into range, missing ones get the plain defaults
+        val wild = """{"user_code":"ABCD-EFGH","device_code":"$dev","verify":"https://x.example/app/#link=ABCD-EFGH","interval":99,"expires_in":1}"""
+        assertEquals(10L, AccountLink.readLinkStart(200, wild).getLong("interval"))
+        assertEquals(60L, AccountLink.readLinkStart(200, wild).getLong("expires_in"))
+        val bare = """{"user_code":"ABCD-EFGH","device_code":"$dev","verify":"https://x.example/app/#link=ABCD-EFGH"}"""
+        assertEquals(3L, AccountLink.readLinkStart(200, bare).getLong("interval"))
+        assertEquals(900L, AccountLink.readLinkStart(200, bare).getLong("expires_in"))
+    }
+
+    @Test fun linkPollAnswers() {
+        val link = "L".repeat(43)
+        val r = AccountLink.readLinkPoll(200, """{"link":"$link","tv_id":"tv_1","name":"  Woonkamer <b>TV</b>  "}""")
+        assertEquals("linked", r.getString("state"))
+        assertEquals(link, r.getString("link"))
+        assertEquals("Woonkamer bTV/b", r.getString("name"))
+        assertFalse("the row id never reaches the page", r.has("tv_id"))
+        assertEquals("pending", AccountLink.readLinkPoll(200, """{"pending":true}""").getString("state"))
+        assertEquals("pending", AccountLink.readLinkPoll(429, """{"error":"slow"}""").getString("state"))
+        assertEquals("expired", AccountLink.readLinkPoll(410, """{"error":"expired"}""").getString("state"))
+        assertEquals("expired", AccountLink.readLinkPoll(404, """{"error":"no_request"}""").getString("state"))
+        for (bad in listOf(null, "", "not json", "{}", """{"link":"short"}""", """{"link":"${"L".repeat(129)}"}""",
+            """{"link":"${"L".repeat(42)}+"}""", """{"link":"${"L".repeat(42)} "}"""))
+            assertEquals(bad.toString().take(30), "error", AccountLink.readLinkPoll(200, bad).getString("state"))
+        assertEquals("error", AccountLink.readLinkPoll(500, """{"link":"$link"}""").getString("state"))
+        // a long name is cut to 40 characters
+        assertEquals(40, AccountLink.readLinkPoll(200, """{"link":"$link","name":"${"n".repeat(80)}"}""").getString("name").length)
     }
 
     // "Remove my keys" on the website: the store says drop_keys once in the inbox answer, and the page drops the account's keys
@@ -248,5 +325,17 @@ class AccountLinkTest {
 
     @Test fun poolWithoutALinkIsUnlinked() {
         assertEquals("unlinked", AccountLink.pool(Mem(), "").getString("error"))
+    }
+
+    // this fork: the server has no pool, so a linked TV is answered "no" without a call, and keeps its link
+    @Test fun poolIsNoWithoutACall() {
+        val kv = Mem()
+        AccountLink.readExtras(kv, link, null, 1L)
+        val r = AccountLink.pool(kv, "")
+        assertFalse(r.getBoolean("ok"))
+        assertEquals("error", r.getString("error"))
+        assertEquals(link, AccountLink.token(kv))
+        assertEquals("unlinked", AccountLink.pool(Mem(), "{\"kind\":\"pump\",\"dev\":1}").getString("error"))
+        assertEquals("error", AccountLink.pool(Mem(), "{\"kind\":\"lock\",\"dev\":1}").getString("error"))
     }
 }

@@ -1,9 +1,10 @@
 // The first-run welcome (owner's from-scratch test of 0.13.9 on a TCL, 23 Nov 2026): a TV that was
 // never set up opens on one full screen question instead of the classic home, answered with the remote.
-//  1. A fresh TV (the on-TV app, nothing kept) shows it, with the focus on "I have a design code";
+//  1. A fresh TV (the on-TV app, nothing kept) shows it, with the focus on "Link this TV to your account";
 //     Left, Right, Up and Down move between the two choices.
-//  2. "I have a design code" opens the same Get a design typing box as Settings, More, Designs, and a
-//     code typed there is got as always. The welcome never comes back.
+//  2. "Link this TV to your account" (this fork) opens the link screen: a code and a QR for the owner's own
+//     site, and the launcher polls until the code is entered there. The welcome never comes back. The Get a
+//     design typing box in Settings, More, Designs gets a code as always.
 //  3. "Use Couch Original" (and Back) shows the classic home, and the welcome never comes back after a
 //     reload. Lighter home and 1280x720 lay it out the same.
 //  4. A TV that was already set up (an update from an older version) never sees it: apps it has seen,
@@ -44,6 +45,18 @@ try {
   const page = await browser.newPage({ viewport: { width: 1920, height: 1080 } });
   const errors = [];
   page.on("pageerror", (e) => errors.push(String(e)));
+  // the launcher, as AccountLink.kt answers: a code for the owner's own site, then linked once the code is entered
+  await page.addInitScript(() => {
+    const S = (window.__tv = { linked: false, start: { ok: true, user_code: "ABCD-EFGH", verify: "https://yuliankanters2011-tech.github.io/couch-tv/app/#link=ABCD-EFGH", interval: 2, expires_in: 900 },
+      poll: [{ state: "pending" }, { state: "linked", name: "Woonkamer" }] });
+    const later = (fn, arg) => setTimeout(() => fn(arg), 40);
+    window.TVOS = {
+      apps: () => "[]", bannerUrl: () => "", version: () => "0.13.33.2", memoryMb: () => 2048, tvProfile: () => "{}", openUrl: () => true,
+      accountLinked: () => S.linked, accountServer: () => "https://couch-tv-cloud.example.workers.dev",
+      accountLinkStart: () => { later((a) => window.tv.accountLinkStarted(JSON.stringify(a)), S.start); return true; },
+      accountLinkPoll: () => { const a = S.poll.shift() || { state: "pending" }; if (a.state === "linked") S.linked = true; later((b) => window.tv.accountLinkPolled(JSON.stringify(b)), a); return true; },
+    };
+  });
   const fetched = [];
   await page.route(STORE + "/**", (r) => {
     const u = r.request().url(), body = r.request().postData() || "";
@@ -64,15 +77,22 @@ try {
   const shown = () => page.evaluate(() => { const w = document.getElementById("welcome"); return !!w && w.classList.contains("on") && getComputedStyle(w).display !== "none"; });
   const focusIs = () => page.evaluate(() => { const f = document.querySelector(".wpick.focus"); return f ? +f.getAttribute("data-wpick") : -1; });
   const kept = () => page.evaluate(() => JSON.parse(localStorage.getItem("mock:tvhome.welcome") || "null"));
+  const focused = () => page.evaluate(() => (document.querySelector(".srow.focus") || {}).textContent || "");
+  const toRow = async (re) => { for (let i = 0; i < 40; i++) { if (re.test(await focused())) return true; await press("ArrowDown", 120); } return false; };
+  const toDesigns = async () => {
+    await page.evaluate(() => window.tv.settingsKey()); await page.waitForTimeout(300); await press("Enter", 400);   // the gear menu, then Home settings
+    for (let i = 0; i < 16 && !(await page.evaluate(() => /Designs/.test((document.querySelector(".ssec.focus") || {}).textContent || ""))); i++) await press("ArrowDown");
+    await press("ArrowRight");
+  };
 
   // 1. a fresh TV
   await freshTv();
   ok(await shown(), "a fresh TV opens on the welcome");
   const words = await page.evaluate(() => document.getElementById("welcome").textContent);
-  ok(/Welcome to Couch TV/.test(words) && /I have a design code/.test(words) && /Use Couch original/.test(words), "its words (" + words.slice(0, 120) + ")");
-  ok(words.includes("couchtv.joshuaseage.com") && await page.evaluate(() => !!document.querySelector("#welcome-qr svg")), "the Studio address and its QR code");
+  ok(/Welcome to Couch TV/.test(words) && /Link this TV to your account/.test(words) && /Use Couch original/.test(words), "its words (" + words.slice(0, 120) + ")");
+  ok(words.includes("yuliankanters2011-tech.github.io/couch-tv/app") && await page.evaluate(() => !!document.querySelector("#welcome-qr svg")), "the address of this fork's own site and its QR code");
   ok(!/[–—]|Beta|Experimental|coming soon/i.test(words), "no dashes, Beta, Experimental or coming soon");
-  ok(await focusIs() === 0, "the focus starts on I have a design code");
+  ok(await focusIs() === 0, "the focus starts on Link this TV");
   ok(await page.evaluate(() => /rgb\(255, 200, 30\)/.test(getComputedStyle(document.querySelector(".wpick.focus")).boxShadow) &&
     !/rgb\(255, 200, 30\)/.test(getComputedStyle(document.querySelector(".wpick:not(.focus)")).boxShadow)), "and it shows (the sun yellow ring, on that card only)");
   // the light look of the Studio site and the setup screens: wall blue, Nunito headings, the logo
@@ -82,9 +102,9 @@ try {
   ok(look.wall === "rgb(189, 207, 225)" && /Nunito/.test(look.head) && look.logo > 0 && look.nunito, "the light look: wall blue, Nunito, the logo (" + JSON.stringify(look) + ")");
   ok(await kept() === "ask", "kept as due, so it is asked again until answered");
   await press("ArrowRight"); ok(await focusIs() === 1, "Right: Use Couch Original");
-  await press("ArrowLeft"); ok(await focusIs() === 0, "Left: back to the code");
+  await press("ArrowLeft"); ok(await focusIs() === 0, "Left: back to linking");
   await press("ArrowDown"); ok(await focusIs() === 1, "Down: Use Couch Original");
-  await press("ArrowUp"); ok(await focusIs() === 0, "Up: back to the code");
+  await press("ArrowUp"); ok(await focusIs() === 0, "Up: back to linking");
   // the launcher's Home key while it is up: it stays
   await page.evaluate(() => window.tv.home()); await page.waitForTimeout(200);
   ok(await shown(), "the Home key leaves it up until it is answered");
@@ -92,27 +112,39 @@ try {
   await page.reload(); await ready();
   ok(await shown(), "still there after a reload with no answer");
 
-  // 2. I have a design code: the existing Get a design box
+  // 2. Link this TV: the code on the screen, entered on the owner's own site
   await press("Enter", 500);
-  ok(!(await shown()), "OK on the code: the welcome goes");
+  ok(!(await shown()), "OK on Link this TV: the welcome goes");
+  await page.waitForFunction(() => /ABCD-EFGH/.test((document.querySelector(".link-tv") || {}).textContent || ""), null, { timeout: 5000 });
+  const link = await page.evaluate(() => document.querySelector(".link-tv").textContent);
+  ok(/Link this TV/.test(link) && /yuliankanters2011-tech\.github\.io\/couch-tv\/app\//.test(link) && /ABCD-EFGH/.test(link) &&
+    await page.evaluate(() => !!document.querySelector(".link-tv svg")), "the code, the address of this fork's own site and a QR (" + link + ")");
+  ok(await kept() === "link", "kept as answered");
+  await page.waitForFunction(() => /now linked to Woonkamer/.test((document.querySelector(".link-tv") || {}).textContent || ""), null, { timeout: 9000 });
+  ok(true, "the code is entered on the site: the TV says it is linked to Woonkamer");
+  await press("Escape", 400);
+  ok(!(await page.evaluate(() => !!document.querySelector(".link-tv"))), "Back closes it");
+  await page.reload(); await ready();
+  ok(!(await shown()), "the welcome never comes back");
+  // the Get a design box in Settings, More, Designs: a code is got as always
+  await toDesigns();
+  ok(await toRow(/^Get a design$|^Get a designType/), "Designs has the Get a design row");
+  await press("Enter", 500);
   const typing = await page.evaluate(() => ({ settings: document.getElementById("settings").classList.contains("on"), box: document.getElementById("set-type").classList.contains("on"),
     label: document.getElementById("set-type-label").textContent, focus: document.activeElement && document.activeElement.id, head: document.getElementById("set-head").textContent }));
   ok(typing.settings && typing.box && typing.focus === "set-input", "Home settings opens with the typing box ready (" + JSON.stringify(typing) + ")");
-  ok(/Type the code from Couch TV Studio/.test(typing.label) && /Designs/.test(typing.head), "the same Get a design box, in Designs");
+  ok(/Type the code your own Couch TV site shows/.test(typing.label) && /Designs/.test(typing.head), "the Get a design box, in Designs, naming the owner's own site");
   await page.fill("#set-input", "k7m2qxr4tp");
   await press("Enter", 400);
   ok(fetched[0] === "K7M2Q-XR4TP", "the code is got as always (" + fetched.join(",") + ")");
   await page.waitForFunction(() => document.querySelector(".cd-ask"), null, { timeout: 8000 });
   ok(true, "and the TV asks Use this design? first");
-  ok(await kept() === "code", "kept as answered");
-  await page.reload(); await ready();
-  ok(!(await shown()), "the welcome never comes back");
-  // Back on the code box: Designs, with Get a design from your phone right there
+  await press("Escape", 400);   // Keep my home
+  // Designs, as a TV that is not linked sees it: the code box, the designer's address, and no phone inbox
   await freshTv();
-  await press("Enter", 500);
-  await press("Escape", 400);
+  await toDesigns();
   const rows = await page.evaluate(() => document.getElementById("set-rows").textContent);
-  ok(/Get a design/.test(rows) && /Get a design from your phone/.test(rows), "Back from the box: Designs with both ways to get a design");
+  ok(/Get a design/.test(rows) && /Open the designer/.test(rows) && /Link this TV to your account/.test(rows) && !/Get a design from your phone/.test(rows), "Designs: the code box, Open the designer and linking, and no phone inbox (" + rows.slice(0, 200) + ")");
 
   // 3. Use Couch Original, and Back
   await freshTv();

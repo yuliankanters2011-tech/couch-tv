@@ -66,7 +66,19 @@ try {
   ok(outside.length >= 5 && outside.every((h) => h.startsWith("https://")), "every link that leaves the page is https (" + outside.join(", ") + ")");
   ok(outside.includes("https://github.com/" + REPO + "/releases") && outside.includes("https://github.com/" + OWNER), "it links to the releases and to the GitHub account");
   ok(!errors.length, "no page errors: " + errors.join(", "));
+  ok(look.links.includes("app/"), "the site leads to the app: the account, the designer and the TVs");
   await page.close();
+
+  // the app on the site: without a server it says so and links to the owner's steps (docs/CLOUD.md)
+  const app = await site.newPage();
+  const appErrors = [];
+  app.on("pageerror", (e) => appErrors.push(String(e)));
+  await app.goto(ORIGIN + "/site/app/index.html");
+  ok(/Mijn Couch TV/.test(await app.title()), "the app opens from the site (" + (await app.title()) + ")");
+  ok(await app.evaluate(() => { const a = document.querySelector('.auth-card a[href*="docs/CLOUD.md"]'); return !!a && /^https:\/\/github\.com\//.test(a.href) && /server is nog niet gekoppeld/.test(a.parentNode.textContent); }),
+    "with no server connected it says so and links to the steps");
+  ok(!appErrors.length, "no page errors in the app: " + appErrors.join(", "));
+  await app.close();
 
   // GitHub does not answer: the button still leads to the newest release
   const quiet = await site.newPage();

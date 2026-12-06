@@ -77,6 +77,14 @@ h = plain(C.readHome({ v: 1, rev: 9, wipe: true, people: [{ id: "p_aaaaaa", name
 assert.deepStrictEqual(h, { v: 1, rev: 9, at: "", wipe: true }, "a wipe applies nothing else");
 h = plain(C.readHome(Object.assign(pack(), { v: 2, wipe: true, extra: { a: 1 } })));
 assert.ok(!h.wipe && h.people.length === 2 && h.town && !("extra" in h), "a newer format: people and town only");
+// this fork (docs/CLOUD.md): the apps of this TV as its account arranged them; package names only, each checked
+h = plain(C.readHome(pack({ tv: { apps: { order: ["com.netflix.ninja", "com.netflix.ninja", "not a package", "http://x.y", "com.a.b"], hidden: ["com.spotify.tv.android", 5, "com.a.b"] } } })));
+assert.deepStrictEqual(h.tv, { apps: { order: ["com.netflix.ninja", "com.a.b"], hidden: ["com.spotify.tv.android", "com.a.b"] } }, "the account's order and hidden apps, checked");
+assert.ok(!("tv" in plain(C.readHome(pack({ tv: { apps: { order: [], hidden: [] } } })))), "nothing set: the pack says nothing about the apps");
+for (const bad of ["x", [], { apps: "x" }, { apps: [] }, { apps: { order: "com.a.b" } }, { apps: { order: [42], hidden: [null] } }])
+  assert.ok(!("tv" in plain(C.readHome(pack({ tv: bad })))), "rubbish is not an app choice: " + JSON.stringify(bad));
+assert.deepStrictEqual(plain(C.readHome({ v: 1, rev: 9, wipe: true, tv: { apps: { hidden: ["com.a.b"] } } })),
+  { v: 1, rev: 9, at: "", tv: { apps: { order: [], hidden: ["com.a.b"] } }, wipe: true }, "a wipe may hide apps too");
 
 // ---- 2. mergeHome: the account wins, the TV's own people stay after, a wipe takes only the account's ----
 const tvList = [{ id: "mum", name: "Mum" }, { id: "ruby", name: "ruby" }, { id: "nan", name: "Nan", kid: true }];

@@ -53,17 +53,6 @@ jobs:
             echo "COUCHTV_KEYSTORE=$RUNNER_TEMP/ci.keystore" >> "$GITHUB_ENV"
           fi
 
-      - name: Build the TV apps
-        run: sh scripts/build-apk.sh
-
-      - name: Gradle cache
-        # keep what was downloaded for the next run
-        uses: actions/cache@v4
-        with:
-          path: ~/.gradle/caches
-          key: gradle-${{ runner.os }}-${{ hashFiles('on-tv/android/**/*.kts', 'on-tv/android/gradle/**', 'tv-home/android/**/*.kts') }}
-          restore-keys: gradle-${{ runner.os }}-
-
       - name: Maven Central mirror for this runner
         # repo.maven.apache.org answers 429 (too many requests) to GitHub's runners, and the Robolectric
         # native runtime jar (nativeruntime-dist-compat) is the one it refused. Google's mirror of Maven
@@ -78,13 +67,28 @@ jobs:
             '  repos.remove(m); repos.add(0, m)' \
             '}' | tee "$HOME/.gradle/init.d/central-mirror.gradle"
 
+      - name: Build the TV apps
+        run: sh scripts/build-apk.sh
+
+      - name: Gradle cache
+        # keep what was downloaded for the next run
+        uses: actions/cache@v4
+        with:
+          path: ~/.gradle/caches
+          key: gradle-${{ runner.os }}-${{ hashFiles('on-tv/android/**/*.kts', 'on-tv/android/gradle/**', 'tv-home/android/**/*.kts') }}
+          restore-keys: gradle-${{ runner.os }}-
+
       - name: On-TV app unit tests
         run: tv-home/android/gradlew -p on-tv/android --no-daemon testDebugUnitTest
+
+      - name: Launcher unit tests
+        # the TV launcher (tv-home/android): its link to the account on this fork's own server is tested here too
+        run: tv-home/android/gradlew -p tv-home/android --no-daemon testDebugUnitTest
 
       - name: Unit test failures (only when the tests fail)
         if: failure()
         run: |
-          for f in on-tv/android/app/build/test-results/testGithubDebugUnitTest/*.xml; do
+          for f in on-tv/android/app/build/test-results/testGithubDebugUnitTest/*.xml tv-home/android/app/build/test-results/testDebugUnitTest/*.xml; do
             [ -f "$f" ] && grep -q "<failure" "$f" && { echo "== $f"; grep -A12 "<failure" "$f" | head -60; }
           done
           true

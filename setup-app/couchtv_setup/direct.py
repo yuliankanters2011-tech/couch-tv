@@ -43,7 +43,7 @@ from .tv import Tv, TvError
 
 PORTS = (47641, 47642, 47643, 47644, 47645)
 CHECK_INBOX_MIN = (0, 13, 21)    # the first Couch TV that answers "look now" (SetupLink check_inbox)
-SITE_ORIGINS = ("https://couchtv.joshuaseage.com", "https://tvdesigner.sites.underseage.studio")
+SITE_ORIGINS = ("https://yuliankanters2011-tech.github.io",)   # this fork: only the person's own Couch TV site
 DEV_ORIGIN = re.compile(r"^http://(localhost|127\.0\.0\.1)(:\d{1,5})?$")   # only when COUCHTV_SETUP_DEV=1 (a dev build)
 STEPS = ["Turn the TV on and open Couch TV.", "Open Couch TV Setup on this computer. Keep it open, on the same Wi-Fi as the TV."]
 

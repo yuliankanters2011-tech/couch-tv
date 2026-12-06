@@ -1,13 +1,16 @@
-# Puts the site in site/ on GitHub Pages: https://yuliankanters2011-tech.github.io/couch-tv/
+# Puts this fork's site on GitHub Pages: https://yuliankanters2011-tech.github.io/couch-tv/
+#
+# The site is the setup: the landing page (site/), the app with the account and the designer
+# (site/app/), and the TV's own home page for the designer's live preview (a trimmed copy of
+# tv-home/web). scripts/build-site.sh puts them together; this workflow only builds and uploads.
+#
+# The app's server (the Cloudflare Worker in cloud/, see .github/workflows/cloud.yml) is named in
+# site/server.json. The Cloud workflow saves the address there and that commit starts this workflow,
+# so after the first set-up nothing has to be typed anywhere. While site/server.json is empty the
+# site is still built: the app then says that the server is not connected yet.
 #
 # GitHub Pages has to be switched on once for this repository, by hand: Settings, Pages, Source:
-# GitHub Actions, Save. (A workflow's own token may not switch Pages on.) After that every push to
-# main that changes site/ puts the newest site live, and "Run workflow" on the Actions tab does it
-# by hand.
-#
-# The site is plain files, so there is nothing to build. The download button finds the newest APK
-# itself (site/site.js asks GitHub for the latest release), which is why a new release needs no
-# new site.
+# GitHub Actions, Save. (A workflow's own token may not switch Pages on.)
 name: Site
 
 on:
@@ -15,6 +18,9 @@ on:
     branches: [main]
     paths:
       - "site/**"
+      - "tv-home/web/**"
+      - "remote/src/app-logos/**"
+      - "scripts/build-site.sh"
       - ".github/workflows/pages.yml"
   workflow_dispatch:
 
@@ -43,22 +49,32 @@ jobs:
 
       - uses: actions/checkout@v4
 
-      - name: Is GitHub Pages switched on?
+      - name: Is GitHub Pages switched on for GitHub Actions?
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if ! gh api "repos/$GITHUB_REPOSITORY/pages" > /dev/null 2>&1; then
-            echo "::error::GitHub Pages is not switched on for this repository yet. Go to Settings, Pages, Source: GitHub Actions, Save. Then start this workflow again."
+          # "Deploy from a branch" (legacy) publishes the repository itself, not what this workflow builds, and
+          # the deployment below is refused for it: so only "workflow" passes.
+          type="$(gh api "repos/$GITHUB_REPOSITORY/pages" --jq .build_type 2>/dev/null || true)"
+          if [ "$type" != "workflow" ]; then
+            echo "::error::GitHub Pages is not set to GitHub Actions for this repository (it is ${type:-not switched on}). Go to Settings, Pages, Source: GitHub Actions, Save. Then start this workflow again."
             exit 1
           fi
 
       - name: Setup Pages
         uses: actions/configure-pages@v6
 
+      - name: Build the site
+        run: |
+          scripts/build-site.sh _site
+          if ! grep -q '"api": "https://' _site/server.json; then
+            echo "::notice::site/server.json has no server address yet: the app says the server is not connected. Start the Cloud workflow (Actions, Cloud, Run workflow) to put the server live; it saves the address and starts this workflow again."
+          fi
+
       - name: Upload the site
         uses: actions/upload-pages-artifact@v5
         with:
-          path: site
+          path: _site
 
       - name: Put the site on GitHub Pages
         id: deployment

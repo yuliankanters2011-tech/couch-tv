@@ -328,7 +328,8 @@ class Account(unittest.TestCase):
         f = tempfile.NamedTemporaryFile("w", suffix=".json", delete=False)
         json.dump(answers, f)
         f.close()
-        return mock.patch.dict(os.environ, {"COUCHTV_SETUP_STUDIO_STUB": f.name, "COUCHTV_SETUP_STUDIO": ""})
+        return mock.patch.dict(os.environ, {"COUCHTV_SETUP_STUDIO_STUB": f.name, "COUCHTV_SETUP_STUDIO": "",
+                                            "COUCHTV_SETUP_STUDIO_URL": "https://studio.example"})
 
     def test_off_sends_nothing(self):
         with mock.patch.dict(os.environ, {"COUCHTV_SETUP_STUDIO": "off", "COUCHTV_SETUP_STUDIO_STUB": ""}), \
@@ -371,7 +372,7 @@ class Account(unittest.TestCase):
             start = studio.device_start(link)
             self.assertEqual(start["user_code"], "KQ7M-4PXR")
             self.assertEqual(start["interval"], 5)
-            self.assertTrue(start["verify"].startswith(studio.DEFAULT_STUDIO))   # never another site
+            self.assertTrue(start["verify"].startswith(studio.base()))   # never another site
             self.assertEqual(studio.device_poll(link)["account"]["name"], "Sam")
         self.assertEqual(link.token, TOKEN)
 
@@ -443,7 +444,8 @@ class Account(unittest.TestCase):
                  (429, {"error": "slow_down", "retry_after": 5}, "slow_down", "Your Couch TV account said no"),
                  (409, {"error": "tv_limit", "message": "This account has 10 TVs."}, "tv_limit", "10 TVs"),
                  (403, {"error": "Not allowed <b>here</b>"}, "studio_said", "Not allowed bhere/b")]
-        with mock.patch.dict(os.environ, {"COUCHTV_SETUP_STUDIO": "live", "COUCHTV_SETUP_STUDIO_STUB": ""}):
+        with mock.patch.dict(os.environ, {"COUCHTV_SETUP_STUDIO": "live", "COUCHTV_SETUP_STUDIO_STUB": "",
+                                          "COUCHTV_SETUP_STUDIO_URL": "https://studio.example"}):
             for status, body, code, words in cases:
                 with mock.patch.object(studio.urllib.request, "build_opener", return_value=opener_for(status, body)):
                     with self.assertRaises(TvError) as e:
@@ -462,6 +464,21 @@ class Account(unittest.TestCase):
         with mock.patch.dict(os.environ, {"COUCHTV_SETUP_STUDIO_URL": "http://evil.example"}):
             with self.assertRaises(TvError):
                 studio.base()
+
+    def test_as_shipped_this_fork_links_nothing(self):
+        # this fork (docs/CLOUD.md): no Studio address as shipped, so nothing is sent anywhere; the TV is linked
+        # on the TV itself with a code from the person's own Couch TV site
+        with mock.patch.dict(os.environ, {"COUCHTV_SETUP_STUDIO": "", "COUCHTV_SETUP_STUDIO_STUB": "", "COUCHTV_SETUP_STUDIO_URL": ""}), \
+                mock.patch.object(studio.urllib.request, "build_opener", side_effect=AssertionError("network")):
+            self.assertEqual(studio.mode(), "off")
+            self.assertEqual(studio.DEFAULT_STUDIO, "")
+            with self.assertRaises(TvError) as e:
+                studio.base()
+            self.assertEqual(e.exception.code, "studio_off")
+            self.assertTrue(studio.SITE.startswith("https://"))
+            with self.assertRaises(TvError) as e:
+                studio.call("/v1/setup/who", {"handoff": "ABCD-EFGH"})
+            self.assertEqual(e.exception.code, "studio_off")
 
 
 class LinkOnTheTv(unittest.TestCase):

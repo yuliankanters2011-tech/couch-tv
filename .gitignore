@@ -68,3 +68,11 @@ xcuserdata/
 
 # the ambient loops as rendered (tv-home/tools/loops/make-loops.mjs); copies go in tv-home/web/backgrounds/
 tv-home/tools/loops/out/
+
+# the Worker's own local state and settings (wrangler dev)
+cloud/.wrangler/
+cloud/.dev.vars
+cloud/wrangler.deploy.toml
+
+# what scripts/build-site.sh makes for GitHub Pages
+_site/

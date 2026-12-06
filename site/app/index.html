@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="nl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Mijn Couch TV: ontwerper, huishouden en TV's</title>
+  <meta name="description" content="Ontwerp het startscherm van je TV, stuur het erheen en beheer je huishouden.">
+  <meta name="robots" content="noindex">
+  <meta name="theme-color" content="#0b1020">
+  <link rel="stylesheet" href="app.css">
+</head>
+<body>
+  <a class="skip" href="#main">Naar de inhoud</a>
+  <header class="top">
+    <a class="brand" href="../">Couch<span>TV</span></a>
+    <nav id="nav" aria-label="Onderdelen" hidden></nav>
+    <div id="who" hidden></div>
+  </header>
+  <main id="main"><p class="loading">Laden…</p></main>
+  <div id="toast" role="status" aria-live="polite"></div>
+  <noscript><p class="loading">Deze pagina heeft JavaScript nodig.</p></noscript>
+  <!-- config.js holds the address of the server (written by the build: scripts/build-site.sh). -->
+  <script src="config.js"></script>
+  <script src="ui.js"></script>
+  <script src="api.js"></script>
+  <script src="widget-info.js"></script>
+  <script src="../tv-home/web/app-catalogue.js"></script>
+  <script src="designer.js"></script>
+  <script src="household.js"></script>
+  <script src="tvs.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

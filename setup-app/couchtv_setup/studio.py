@@ -1,4 +1,10 @@
-"""Linking the TV to the person's Couch TV Studio account, and bringing their home with it.
+"""Linking the TV to a Couch TV Studio account, and bringing their home with it.
+
+This fork (docs/CLOUD.md): Setup does not sign in to an account by itself, and as shipped it never talks to
+the upstream Studio. The TV is linked on the TV itself ("Link this TV to your account") with a code the
+person's own Couch TV site shows, so nothing is sent to another server. The Studio calls below are kept for
+development only: they run when COUCHTV_SETUP_STUDIO_URL names a server that speaks them (the tests do).
+As shipped the mode is "off".
 
 How Setup gets signed in (no password ever typed into Setup):
 1. Handoff: the website's "Set up my TV" button opens couchtv://setup?handoff=<one time code>
@@ -20,10 +26,10 @@ Then, once the TV is connected (DREAM-SETUP-BUILD.md has the whole contract):
 - POST /v1/setup/done {tv_id, ok, couchtv, linked, link}  -> linked: true (the TV said it took the link), "sent"
   (an older Couch TV cannot say) or false (it did not: the link the TV had before still works); the website's My TVs shows "Living room TV is ready".
 
-The Studio API is live, and linking is ON in every build (25 Nov 2026: it was off unless an environment variable
-said "live", which no release ever set, so no Setup ever linked an account). COUCHTV_SETUP_STUDIO=off switches it
-off (development, and the tests that must send nothing). COUCHTV_SETUP_STUDIO_STUB=<file.json> answers from a
-file instead (development and tests).
+Upstream: the Studio API is live, and linking is ON in every build (25 Nov 2026: it was off unless an environment
+variable said "live", which no release ever set, so no Setup ever linked an account). COUCHTV_SETUP_STUDIO=off
+switches it off (development, and the tests that must send nothing). COUCHTV_SETUP_STUDIO_STUB=<file.json> answers
+from a file instead (development and tests).
 """
 import json
 import os
@@ -34,7 +40,8 @@ import urllib.request
 
 from .tv import TvError
 
-DEFAULT_STUDIO = "https://couchtv.joshuaseage.com"
+SITE = "https://yuliankanters2011-tech.github.io/couch-tv/app/"   # this fork: the person's own Couch TV site (a link to open; nothing is sent)
+DEFAULT_STUDIO = ""   # this fork: no Studio address as shipped
 SHORT = "23456789ABCDEFGHJKMNPQRSTVWXYZ"   # the same letters the TV's design codes use (no 0 1 I L O U)
 LONG_RE = re.compile(r"^[A-Za-z0-9_-]{32,128}$")
 TV_ID_RE = re.compile(r"[A-Za-z0-9_-]{4,64}")   # a My TVs row id
@@ -42,17 +49,19 @@ SCHEMES = ("couchtv", "couchtv-setup")
 
 
 def mode():
-    """ "live" (the default), "stub" or "off"."""
+    """ "live" (only when COUCHTV_SETUP_STUDIO_URL names a server), "stub" or "off" (as shipped)."""
     v = os.environ.get("COUCHTV_SETUP_STUDIO", "").lower()
     if v == "off":
         return "off"
     if os.environ.get("COUCHTV_SETUP_STUDIO_STUB"):
         return "stub"
-    return "live"
+    return "live" if (os.environ.get("COUCHTV_SETUP_STUDIO_URL") or "").strip() else "off"
 
 
 def base():
-    u = os.environ.get("COUCHTV_SETUP_STUDIO_URL") or DEFAULT_STUDIO
+    u = (os.environ.get("COUCHTV_SETUP_STUDIO_URL") or DEFAULT_STUDIO).strip()
+    if not u:
+        raise TvError("This Setup does not link an account by itself. Link the TV on your own Couch TV site.", "studio_off")
     m = re.match(r"^(https://[a-z0-9.-]+(:\d{1,5})?|http://(127\.0\.0\.1|localhost)(:\d{1,5})?)/?$", u.strip(), re.I)
     if not m:
         raise TvError("The Couch TV Studio address is not a safe one, so it was not used.", "bad_studio")

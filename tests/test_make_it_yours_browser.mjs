@@ -33,7 +33,7 @@ const APP = fs.readFileSync(path.join(ROOT, "tv-home", "web", "app.js"), "utf8")
 const consts = APP.match(/var MAKEIT_URL = "([^"]+)"/g) || [];
 assert.strictEqual(consts.length, 1, "the address is defined once");
 const URL_CONST = /"([^"]+)"/.exec(consts[0])[1];
-assert.strictEqual(URL_CONST, "https://couchtv.joshuaseage.com/go");
+assert.strictEqual(URL_CONST, "https://yuliankanters2011-tech.github.io/couch-tv/app/");   // this fork: the owner's own site
 assert.strictEqual(APP.split(URL_CONST.replace("https://", "")).length - 1, 1, "no second copy of the address in app.js");
 
 const TYPES = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".json": "application/json", ".jpg": "image/jpeg", ".png": "image/png", ".webp": "image/webp", ".svg": "image/svg+xml", ".woff2": "font/woff2", ".ttf": "font/ttf", ".mp4": "video/mp4" };
@@ -145,9 +145,9 @@ try {
   ok(/Couch TV/.test(words) && /Make it yours/.test(words) && /Design your own screen on your phone\./.test(words) && /Scan with your phone/.test(words) &&
     /Or press Back to close this\./.test(words), "its words (" + words + ")");
   ok(words.includes(URL_CONST.replace("https://", "")), "the address shown is the constant");
-  ok(!/[–—]|Beta|Experimental|coming soon|couch-tv/i.test(words), "no dashes, Beta, Experimental, coming soon or couch-tv in it");
+  ok(!/[–—]|Beta|Experimental|coming soon|couch-tv Studio/i.test(words), "no dashes, Beta, Experimental, coming soon or couch-tv Studio in it");
   ok(await decode() === URL_CONST, "the QR decodes to the one constant, a plain https address, nothing more");
-  ok(!/[?#=]/.test(URL_CONST) && /^https:\/\/[a-z.]+\/go$/.test(URL_CONST), "the address has no query, code, token or device id");
+  ok(!/[?#=]/.test(URL_CONST) && /^https:\/\/[a-z0-9.-]+\/[a-z0-9\/-]+\/$/.test(URL_CONST), "the address has no query, code, token or device id");
   ok(await page.evaluate(() => document.activeElement === document.body || !document.querySelector("#makeit [tabindex]")), "nothing on the card takes the focus");
   if (process.env.MAKEIT_SHOTS) await page.screenshot({ path: path.join(process.env.MAKEIT_SHOTS, "make-it-yours-1920x1080.png") });
 
@@ -188,10 +188,10 @@ try {
   await page.evaluate(() => localStorage.setItem("mock:tvhome.home.account", JSON.stringify({ rev: 1, people: [{ id: "p_1", name: "Alex" }] })));
   await wait(SLOW + 1500);
   ok(!(await cardUp()), "a home pack already applied: no card");
-  // the welcome answered with a code is no longer Couch Original
-  await freshTv(); await press("Enter", 500);
+  // the welcome answered with Link this TV (this fork) is no longer Couch Original
+  await freshTv(); await press("Enter", 500); await press("Escape", 400);
   await wait(SLOW + 1500);
-  ok(!(await cardUp()) && await kept() === null, "I have a design code: no card");
+  ok(!(await cardUp()) && await kept() === null && await welcomeKey() === "link", "Link this TV: no card");
   // a guest's profile
   const people = JSON.stringify([{ id: "visitor", name: "Visitor", guest: true }, { id: "alex", name: "Alex" }]);
   const people2 = JSON.stringify([{ id: "alex", name: "Alex" }, { id: "visitor", name: "Visitor", guest: true }]);   // Alex is first, so Alex is watching
@@ -248,13 +248,17 @@ try {
   await show(); await page.mouse.click(960, 540); await wait(300);
   ok(!(await cardUp()), "a pointer click closes it too");
 
-  // 5. Settings, More, Designs, Make it yours
-  await freshTv(); await press("Enter", 500); await press("Escape", 400);   // Back out of the code box: Designs rows
+  // 5. Settings, More, Designs, Open the designer (this fork: one row for the card, under Get a design)
+  await freshTv();
+  await page.evaluate(() => window.tv.settingsKey()); await page.waitForTimeout(300); await press("Enter", 400);   // the gear menu, then Home settings
+  for (let i = 0; i < 16 && !(await page.evaluate(() => /Designs/.test((document.querySelector(".ssec.focus") || {}).textContent || ""))); i++) await press("ArrowDown");
+  await press("ArrowRight");
   const rows = await page.evaluate(() => document.getElementById("set-rows").textContent);
-  ok(/Make it yours/.test(rows), "Settings, More, Designs has a Make it yours row (" + rows.slice(0, 160) + ")");
-  const at = await page.evaluate(() => Array.from(document.querySelectorAll("#set-rows .srow")).findIndex((r) => /Make it yours/.test(r.textContent)));
+  ok(/Open the designer/.test(rows) && !/Make it yours/.test(rows), "Settings, More, Designs has one row that opens the designer (" + rows.slice(0, 160) + ")");
+  const at = await page.evaluate(() => Array.from(document.querySelectorAll("#set-rows .srow")).findIndex((r) => /^Open the designer/.test(r.textContent)));
+  const get = await page.evaluate(() => Array.from(document.querySelectorAll("#set-rows .srow")).findIndex((r) => /^Get a design/.test(r.textContent)));
+  ok(at === get + 1, "right under Get a design");
   const cur = await page.evaluate(() => Array.from(document.querySelectorAll("#set-rows .srow")).findIndex((r) => r.classList.contains("focus")));
-  ok(at > cur && cur >= 0, "right under Get a design from your phone, below the rows the pictured steps use");
   for (let i = cur; i < at; i++) await press("ArrowDown", 150);
   await press("Enter", 500);
   ok(await cardUp() && !(await page.evaluate(() => document.getElementById("settings").classList.contains("on"))), "OK on it shows the same card");
