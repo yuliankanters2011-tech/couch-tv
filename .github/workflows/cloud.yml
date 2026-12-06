@@ -3,8 +3,8 @@
 #
 # What the owner does once (see docs/CLOUD.md):
 #   1. make a free Cloudflare account;
-#   2. make an API token there (Account: Workers Scripts: Edit, Account: D1: Edit) and put it in this
-#      repository under Settings, Secrets and variables, Actions, as CLOUDFLARE_API_TOKEN;
+#   2. make an API token there (the "Edit Cloudflare Workers" template, plus Account: D1: Edit) and put
+#      it in this repository under Settings, Secrets and variables, Actions, as CLOUDFLARE_API_TOKEN;
 #   3. start this workflow (Actions, Cloud, Run workflow).
 # This workflow then makes the database if it is not there, makes the tables, puts the Worker live
 # and saves its address in site/server.json. That commit starts the Site workflow, which builds the
@@ -54,7 +54,7 @@ jobs:
       - name: Is the Cloudflare key there?
         run: |
           if [ -z "${CLOUDFLARE_API_TOKEN:-}" ]; then
-            echo "::error::There is no Cloudflare key in this repository yet. Make a free Cloudflare account, make an API token (Account: Workers Scripts: Edit, Account: D1: Edit) and save it here under Settings, Secrets and variables, Actions, as CLOUDFLARE_API_TOKEN. Then start this workflow again. docs/CLOUD.md has the steps."
+            echo "::error::There is no Cloudflare key in this repository yet. Make a free Cloudflare account, make an API token (the template Edit Cloudflare Workers, plus Account: D1: Edit) and save it here under Settings, Secrets and variables, Actions, as CLOUDFLARE_API_TOKEN. Then start this workflow again. docs/CLOUD.md has the steps."
             exit 1
           fi
 
@@ -65,15 +65,18 @@ jobs:
         id: db
         run: |
           set -o pipefail
-          id="$(npx wrangler d1 list --json 2>/dev/null | node -e '
-            let s = "";
-            process.stdin.on("data", (d) => { s += d; }).on("end", () => {
-              try {
-                const all = JSON.parse(s.slice(s.indexOf("[")));
-                const mine = all.find((x) => x && x.name === "couch-tv-cloud");
-                process.stdout.write(mine ? String(mine.uuid || mine.id || "") : "");
-              } catch (e) { process.stdout.write(""); }
-            });')"
+          if ! npx wrangler d1 list --json > /tmp/list.txt 2> /tmp/list.err; then
+            echo "::error::Wrangler could not see your Cloudflare databases with this key. Make the key with the template Edit Cloudflare Workers and add D1: Edit: that template also grants Account Settings: Read and User Memberships: Read, which Wrangler needs to find your account. Wrangler said: $(tail -n 2 /tmp/list.err | tr '\n' ' ')"
+            exit 1
+          fi
+          id="$(node -e '
+            let s = require("fs").readFileSync("/tmp/list.txt", "utf8");
+            try {
+              const all = JSON.parse(s.slice(s.indexOf("[")));
+              const mine = all.find((x) => x && x.name === "couch-tv-cloud");
+              process.stdout.write(mine ? String(mine.uuid || mine.id || "") : "");
+            } catch (e) { process.stdout.write(""); }
+          ')"
           if [ -z "$id" ]; then
             echo "The database does not exist yet: making it."
             npx wrangler d1 create couch-tv-cloud --location weur 2>&1 | tee /tmp/create.txt
