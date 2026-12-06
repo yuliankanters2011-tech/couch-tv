@@ -138,7 +138,7 @@ class Menu(unittest.TestCase):
         items = menu.build(self.state())
         self.assertEqual(menu.labels(items), [
             "Couch TV Helper", "Running. 2 TVs connected.", "Living room TV: Samsung, ready", "Bedroom TV: Google TV, ready",
-            "Open Couch TV Studio", "Add or change a TV...", "Start with this computer", "Pause the helper",
+            "Open your Couch TV site", "Add or change a TV...", "Start with this computer", "Pause the helper",
             "Turn off extra features...", "Remove Couch TV from this computer...", "Quit"])
         self.assertTrue([i for i in items if i["id"] == "autostart"][0]["checked"])
         self.assertEqual(menu.dot(self.state()), "green")

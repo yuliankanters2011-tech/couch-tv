@@ -10,8 +10,8 @@
 //  3. Designs: one Your design switch and one Delete this design, each row right the moment it is
 //     pressed (the banner too), "Brings back your last design" while off, Delete shown while off, Smart
 //     home and At home under their own heading.
-//  4. Open this home in Couch TV Studio also opens the phone inbox, so the phone's Send to my TV comes
-//     straight back to that screen and on to "Use this design?".
+//  4. Open the designer (this fork) shows the address and QR of the owner's own site, and sends nothing
+//     of this home anywhere; the phone inbox and "Open this home in Couch TV Studio" are gone.
 //  5. The date line never starts a line with the dot.
 // Needs Playwright (Chromium). Without it the test says so and passes:
 //   COUCHTV_PLAYWRIGHT=<a folder whose node_modules has playwright> node tests/test_designs_journey_browser.mjs
@@ -50,13 +50,14 @@ try {
   const errors = [];
   page.on("pageerror", (e) => errors.push(String(e)));
   const fetched = [], inbox = [];
+  let shares = 0;
   let takeAnswer = { state: "wait" };
   await page.route(STORE + "/**", (r) => {
     const u = r.request().url(), body = r.request().postData() || "";
     const json = (status, j) => r.fulfill({ status, contentType: "application/json", headers: { "access-control-allow-origin": "*" }, body: JSON.stringify(j) });
     if (r.request().method() === "OPTIONS") return r.fulfill({ status: 204, headers: { "access-control-allow-origin": "*", "access-control-allow-headers": "content-type", "access-control-allow-methods": "POST" } });
     if (/\/v1\/designs\/fetch$/.test(u)) { fetched.push(JSON.parse(body).code); return json(200, { design: DESIGN }); }
-    if (/\/v1\/shares$/.test(u)) return json(200, { code: "K7M2Q-XR4TP", token: "CTV1-" + "a".repeat(43) });
+    if (/\/v1\/shares$/.test(u)) { shares++; return json(200, { code: "K7M2Q-XR4TP", token: "CTV1-" + "a".repeat(43) }); }
     if (/\/api\/inbox$/.test(u)) {
       const b = JSON.parse(body); inbox.push(b.op);
       if (b.op === "open") return json(200, { id: INBOX_ID, expires_in: 600, poll_every: 3 });
@@ -155,24 +156,22 @@ try {
   ok(!/Delete this design/.test(rows) && await rowValue("Designs") === "On" && /No design on this TV yet/.test(rows), "deleted at once: no design kept");
   ok(await page.evaluate(() => !window.CouchDesignCode.kept()), "the kept design is gone");
 
-  // 4. Open this home in Couch TV Studio: the phone's Send comes straight back
+  // 4. Open the designer (this fork): the address and QR of the owner's own site, and nothing of this home is sent anywhere
   rows = await rowsText();
-  ok(!/At home/.test(rows) || rows.indexOf("Smart home and At home") > rows.indexOf("Open this home in Couch TV Studio"), "Smart home and At home sit under their own heading, after the design rows");
-  ok(await toRow(/^Open this home in Couch TV Studio/), "the Open this home row");
-  fetched.length = 0; inbox.length = 0;
+  ok(!/At home/.test(rows) || rows.indexOf("Smart home and At home") > rows.indexOf("Open the designer"), "Smart home and At home sit under their own heading, after the design rows");
+  ok(!/Open this home in Couch TV Studio/.test(rows) && !/Make it yours/.test(rows) && !/Get a design from your phone/.test(rows), "no row would send this home anywhere, and one row opens the designer");
+  ok(await toRow(/^Open the designer/), "the Open the designer row");
+  fetched.length = 0; inbox.length = 0; shares = 0;
   await press("Enter", 1200);
-  ok(await page.evaluate(() => !!document.querySelector(".share-home")), "the Open this home screen");
-  ok(inbox[0] === "open", "it opens the phone inbox too");
-  ok(/press Send to my TV there: it comes straight back to this TV/.test(await page.evaluate(() => document.querySelector(".share-home").textContent)), "and says Send comes straight back");
-  takeAnswer = { state: "ok", code: "K7M2Q-XR4TP" };
-  await page.waitForFunction(() => !document.querySelector(".share-home"), null, { timeout: 9000 });
-  // the screen closes first (inboxGot), then the code is fetched: wait for that request to reach the
-  // pretend store before looking, or a fast close is read as no fetch at all (seen once, 0.13.11)
-  for (let t = 0; t < 80 && !fetched.length; t++) await page.waitForTimeout(100);
-  ok(inbox.includes("take") && fetched[0] === "K7M2Q-XR4TP","the phone's code comes back and is got (" + fetched.join(",") + ")");
-  await page.waitForFunction(() => document.querySelector(".cd-ask"), null, { timeout: 8000 });
-  ok(true, "and the TV asks Use this design? first");
-  await press("Escape", 400);   // Keep my home
+  // Home settings had a change to apply (the design was deleted), so the home restarts first: the card comes right after
+  await page.waitForTimeout(1500); await ready();
+  await page.waitForFunction(() => !!document.getElementById("makeit"), null, { timeout: 12000 });
+  const card = await page.evaluate(() => { const m = document.getElementById("makeit"); return m ? m.textContent : ""; });
+  ok(/yuliankanters2011-tech\.github\.io\/couch-tv\/app\//.test(card) && /Scan with your phone/.test(card), "the card shows this fork's own address (" + card + ")");
+  ok(await page.evaluate(() => !!document.querySelector("#makeit-qr svg")), "and a QR of it");
+  ok(fetched.length === 0 && inbox.length === 0 && shares === 0, "nothing went to any store: no design fetched, no inbox, no share");
+  await press("Escape", 400);
+  ok(!(await page.evaluate(() => !!document.getElementById("makeit"))), "Back closes it");
   ok(errors.length === 0, "no page errors: " + errors.join(" | "));
   await page.close();
 } finally {

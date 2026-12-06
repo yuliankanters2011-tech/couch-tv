@@ -4,7 +4,7 @@ import android.content.Context
 import android.content.Intent
 
 /**
- * This TV's link to a Couch TV Studio account, and the design code Couch TV Setup brought with it
+ * This TV's link to an account on its owner's own server, and the design code Couch TV Setup brought with it
  * (setup-app/couchtv_setup/steps.py link_account: `am broadcast -n .../.SetupLink --es account_link <token> --es
  * design_code CTV1-...`, FromComputer.kt; DREAM-SETUP-BUILD.md, "TV side").
  *
@@ -15,6 +15,12 @@ import android.content.Intent
  *  - design_code: the account's CTV1 send code for this TV (CTV1- plus 43 of the same letters). Held until
  *    the page has fetched it (design-code.js fromSetup, the same path as a typed code), at most a day.
  * Anything of another shape is ignored and leaves what is kept as it was.
+ *
+ * This fork (docs/CLOUD.md): the server is the owner's own Cloudflare Worker, never Couch TV Studio. Its
+ * address is not built into the app: the site (SITE) names it in server.json and the app looks it up
+ * there when it starts, so a new server needs no new APK. The TV links itself: it asks the server for a
+ * code, shows it on the screen (the page draws it; linkStart), and polls until the owner has entered the
+ * code on the site (linkPoll). The device code and the link never reach the page.
  */
 object AccountLink {
     private val LINK = Regex("^[A-Za-z0-9_-]{32,128}$")
@@ -54,7 +60,7 @@ object AccountLink {
         val kv = kv(ctx)
         val had = token(kv)
         val took = readExtras(kv, i.getStringExtra("account_link")?.trim(), i.getStringExtra("design_code")?.trim(), System.currentTimeMillis())
-        if (had != null && had != token(kv)) letGo(had)
+        if (had != null && had != token(kv)) letGo(kv, had)
         return took
     }
 
@@ -63,21 +69,13 @@ object AccountLink {
     /** What the TV shows Setup so it knows this link is kept, without saying the link itself. */
     fun proof(link: String): String = sha(link).take(16)
 
-    /** Tells Studio this TV no longer holds [token] (unlinked here, or another link took its place), so the account
-     *  does not go on showing it as linked. Once, in the background; nothing depends on the answer. */
-    fun letGo(token: String) {
+    /** Tells the server this TV no longer holds [token] (unlinked here, or another link took its place), so the account
+     *  does not go on showing it as linked. Once, in the background (the server lookup may take a moment); nothing
+     *  depends on the answer. */
+    fun letGo(kv: Kv, token: String) {
         Thread {
-            runCatching {
-                val c = java.net.URL("${studio()}/v1/setup/leave").openConnection() as java.net.HttpURLConnection
-                try {
-                    c.instanceFollowRedirects = false
-                    c.connectTimeout = 10000
-                    c.readTimeout = 15000
-                    c.requestMethod = "POST"
-                    c.setRequestProperty("Authorization", "Bearer $token")
-                    c.responseCode
-                } finally { c.disconnect() }
-            }
+            val base = base(kv)
+            if (base.isNotEmpty()) call("POST", "$base/v1/tv/leave", "", token, 4096)
         }.start()
     }
 
@@ -100,29 +98,97 @@ object AccountLink {
     /** Home settings, Designs, Unlink this TV: the link and anything waiting with it go. */
     fun unlink(kv: Kv) { kv.put(K_LINK, null); codeDone(kv) }
 
-    // ---- The TV inbox (DREAM-SETUP-BUILD.md, "TV inbox"): sends made for this TV, no code typed ----
-    // GET <Studio>/v1/setup/inbox with the link as a Bearer token. Only to Couch TV Studio's own address,
-    // https, no redirects followed (the token never goes anywhere else), no cookies, at most 64 KB read.
-    // The page gets only what readInbox keeps: one checked CTV1 code and its title, or a state.
-    const val STUDIO = "https://couchtv.joshuaseage.com"
-    /** Where the inbox and leave calls go: always [STUDIO], except a DEBUG build made with -PstudioTestUrl=<local site>
-     *  (emulator tests of Send to a linked TV against a local site; a release build never reads it). */
-    fun studio(): String = BuildConfig.STUDIO_TEST.takeIf { BuildConfig.DEBUG && testSiteOk(it) } ?: STUDIO
+    // ---- This fork's own server (docs/CLOUD.md) ----
+    /** This fork's site. Its server.json names the Cloudflare Worker this TV talks to. */
+    const val SITE = "https://yuliankanters2011-tech.github.io/couch-tv/"
+    private const val K_SERVER = "server"
+    private const val K_SERVER_AT = "server_at"
+    private const val SERVER_MAX = 4096
+    private val SERVER = Regex("^https://[a-z0-9.-]+(:\\d{1,5})?$")
+    /** How long a lookup is remembered, found or not: a TV with no internet must not wait at every start. */
+    const val LOOKUP_KEEP_MS = 10L * 60 * 1000
+
+    /** One call. Blocking: off the main thread. Answers (status, body or null); 0 when the call failed. */
+    private fun call(method: String, url: String, body: String?, token: String?, max: Int, waitMs: Int = 15000): Pair<Int, String?> {
+        return try {
+            val c = java.net.URL(url).openConnection() as java.net.HttpURLConnection
+            try {
+                c.instanceFollowRedirects = false
+                c.connectTimeout = waitMs
+                c.readTimeout = waitMs
+                c.useCaches = false
+                c.requestMethod = method
+                c.setRequestProperty("Accept", "application/json")
+                if (token != null) c.setRequestProperty("Authorization", "Bearer $token")
+                if (body != null) {
+                    c.doOutput = true
+                    c.setRequestProperty("Content-Type", "application/json")
+                    c.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+                }
+                val code = c.responseCode
+                val text = if (code == 200) c.inputStream.use { s ->
+                    val buf = java.io.ByteArrayOutputStream()
+                    val b = ByteArray(8192)
+                    while (true) {
+                        val n = s.read(b)
+                        if (n < 0) break
+                        buf.write(b, 0, n)
+                        if (buf.size() > max) break
+                    }
+                    if (buf.size() > max) null else buf.toString("UTF-8")
+                } else null
+                code to text
+            } finally { c.disconnect() }
+        } catch (e: Exception) { 0 to null }
+    }
+
+    private fun json(text: String?): org.json.JSONObject? = if (text == null) null else try { org.json.JSONObject(text) } catch (e: Exception) { null }
+
+    fun cleanServer(s: String?): String? = s?.trim()?.lowercase()?.takeIf { it.length <= 200 && SERVER.matches(it) }
+
+    /** The address in the site's answer {"api": "https://..."}; null when there is none. */
+    fun readServer(body: String?): String? = cleanServer(json(body)?.opt("api") as? String)
+
+    /** The server already known, without a call. */
+    fun serverCached(kv: Kv): String? = cleanServer(kv.get(K_SERVER))
+
+    /** Whether the server was looked up a moment ago (found or not). */
+    fun lookedUp(kv: Kv, now: Long): Boolean {
+        val at = kv.get(K_SERVER_AT)?.toLongOrNull() ?: return false
+        return now >= at && now - at < LOOKUP_KEEP_MS
+    }
+
+    /** Looks the server up on the site (GET <SITE>server.json: https only, no redirects, at most 4 KB). Blocking.
+     *  Keeps what it finds; a failed lookup leaves what was known as it was. */
+    fun findServer(kv: Kv, now: Long = System.currentTimeMillis()): String? {
+        kv.put(K_SERVER_AT, now.toString())
+        val (status, body) = call("GET", SITE + "server.json", null, null, SERVER_MAX, 3000)
+        val url = if (status == 200) readServer(body) else null
+        if (url != null) kv.put(K_SERVER, url)
+        return url
+    }
+
+    /** The server to talk to: the one known, else a lookup now unless one was made a moment ago. Blocking. */
+    fun server(kv: Kv, now: Long = System.currentTimeMillis()): String? {
+        if (lookedUp(kv, now)) return serverCached(kv)
+        return findServer(kv, now) ?: serverCached(kv)
+    }
+
+    /** Where the account's calls go: this fork's own server, or the test site of a DEBUG build made with
+     *  -PstudioTestUrl=<local site> (emulator tests; a release build never reads it). "" while neither is known. */
+    fun studio(kv: Kv): String = BuildConfig.STUDIO_TEST.takeIf { BuildConfig.DEBUG && testSiteOk(it) } ?: serverCached(kv).orEmpty()
+
+    /** The same for a call the person just asked for: when nothing is known it looks now, whatever was tried before. */
+    private fun baseNow(kv: Kv): String = studio(kv).ifEmpty { (serverCached(kv) ?: findServer(kv)).orEmpty() }
+    /** For the calls the TV makes by itself: no second lookup straight after one that found nothing. */
+    private fun base(kv: Kv): String = studio(kv).ifEmpty { server(kv).orEmpty() }
+
     /** A test site is accepted only as https, or as plain http to this computer's own address (127.0.0.1) with a port; the emulator
      *  tests reach their local site with adb reverse of that port. Anything else is ignored. */
     fun testSiteOk(url: String): Boolean = Regex("https://[A-Za-z0-9.:-]+|http://127\\.0\\.0\\.1:\\d{1,5}").matches(url)
-    /** What the TV page's design_store is in a DEBUG build made with -PstudioTestUrl (null for every release and every normal debug
-     *  build, which keep the config they have). The page takes only https, or plain http to this computer, so a test site is
-     *  used as it is when testSiteOk; anything else gives null. A debug build with a test site never asks the live store. */
-    fun testStoreBase(studio: String = studio()): String? {
-        if (studio == STUDIO) return null
-        return if (testSiteOk(studio)) studio else null
-    }
-    /** The line added to the TV page's config.js in such a build, after whatever config it had. */
+    /** The line added to the TV page's config.js in a DEBUG build made with -PstudioTestUrl, after whatever config it had. */
     fun testStoreLine(base: String?): String =
         if (base == null) "" else "\nwindow.COUCH_CONFIG = Object.assign(window.COUCH_CONFIG || {}, { design_store: \"$base\" });\n"
-    /** The pool readings call (S8): the same switch as the inbox and leave calls, so the emulator test URL reaches it too. */
-    fun poolUrl(): String = "${studio()}/v1/setup/pool"
     private const val INBOX_MAX = 64 * 1024
     // When the TV asks is the page's (design-code.js, app.js: after 30 minutes away, a press, or once a week; Studio's
     // poll only when longer). Here the numbers are only kept sane: poll 30 s to 20 days (a week when missing),
@@ -167,33 +233,15 @@ object AccountLink {
         if (token(kv) == asked) unlink(kv) else r.put("state", "error")
     }
 
-    /** Asks the inbox once. Blocking: off the main thread. A 401 forgets the link here and now. */
+    /** Asks the inbox once (GET <server>/v1/tv/inbox with the link as a Bearer token: https, no redirects followed, so
+     *  the token never goes anywhere else; at most 64 KB read). Blocking: off the main thread. A 401 forgets the link
+     *  here and now. The page gets only what readInbox keeps: one checked CTV1 code and its title, or a state. */
     fun inbox(kv: Kv): org.json.JSONObject {
         val token = token(kv) ?: return org.json.JSONObject().put("state", "unlinked")
-        val r = try {
-            val c = java.net.URL("${studio()}/v1/setup/inbox").openConnection() as java.net.HttpURLConnection
-            try {
-                c.instanceFollowRedirects = false
-                c.connectTimeout = 10000
-                c.readTimeout = 15000
-                c.useCaches = false
-                c.setRequestProperty("Authorization", "Bearer $token")
-                c.setRequestProperty("Accept", "application/json")
-                val code = c.responseCode
-                val body = if (code == 200) c.inputStream.use { s ->
-                    val buf = java.io.ByteArrayOutputStream()
-                    val b = ByteArray(8192)
-                    while (true) {
-                        val n = s.read(b)
-                        if (n < 0) break
-                        buf.write(b, 0, n)
-                        if (buf.size() > INBOX_MAX) break
-                    }
-                    if (buf.size() > INBOX_MAX) null else buf.toString("UTF-8")
-                } else null
-                readInbox(code, body, c.getHeaderField("Retry-After"))
-            } finally { c.disconnect() }
-        } catch (e: Exception) { org.json.JSONObject().put("state", "error") }
+        val base = base(kv)
+        if (base.isEmpty()) return org.json.JSONObject().put("state", "error")
+        val (status, body) = call("GET", "$base/v1/tv/inbox", null, token, INBOX_MAX)
+        val r = readInbox(status, body, null)
         answered(kv, token, r)
         return r
     }
@@ -234,40 +282,87 @@ object AccountLink {
         return out
     }
 
-    /** Asks once. Blocking: off the main thread. A 401 forgets the link here, the same as the inbox. */
+    /** This fork: the server has no pool (docs/CLOUD.md), so the answer is "no" and nothing is sent. The link is
+     *  left as it is: only the inbox and "leave" may forget it. */
     fun pool(kv: Kv, arg: String?): org.json.JSONObject {
         val id = try { if (arg.isNullOrBlank()) null else org.json.JSONObject(arg).optString("id").takeIf { it.isNotEmpty() } } catch (e: Exception) { null }
-        val sent = poolBody(arg) ?: return readPool(400, null, id)
-        val token = token(kv) ?: return readPool(401, null, id)
-        val r = try {
-            val c = java.net.URL(poolUrl()).openConnection() as java.net.HttpURLConnection
-            try {
-                c.instanceFollowRedirects = false
-                c.connectTimeout = 10000
-                c.readTimeout = 30000
-                c.useCaches = false
-                c.requestMethod = "POST"
-                c.doOutput = true
-                c.setRequestProperty("Authorization", "Bearer $token")
-                c.setRequestProperty("Content-Type", "application/json")
-                c.setRequestProperty("Accept", "application/json")
-                c.outputStream.use { it.write(sent.toString().toByteArray()) }
-                val code = c.responseCode
-                val body = if (code == 200) c.inputStream.use { s ->
-                    val buf = java.io.ByteArrayOutputStream()
-                    val b = ByteArray(8192)
-                    while (true) {
-                        val n = s.read(b)
-                        if (n < 0) break
-                        buf.write(b, 0, n)
-                        if (buf.size() > POOL_MAX) break
-                    }
-                    if (buf.size() > POOL_MAX) null else buf.toString("UTF-8")
-                } else null
-                readPool(code, body, id)
-            } finally { c.disconnect() }
-        } catch (e: Exception) { readPool(0, null, id) }
-        if (r.optString("error") == "unlinked" && token(kv) == token) unlink(kv)
+        if (poolBody(arg) == null) return readPool(400, null, id)
+        if (token(kv) == null) return readPool(401, null, id)
+        return readPool(404, null, id)
+    }
+
+    // ---- Linking this TV itself (this fork): a code on the screen, entered on the owner's own site ----
+    // POST <server>/v1/tv/link/start {tv} -> {user_code, device_code, verify, interval, expires_in};
+    // POST <server>/v1/tv/link/poll {device_code} -> {pending: true} or {link, tv_id, name}; 410 when the request
+    // is too old. The device code is what the link is handed to, so it stays here and never goes to the page.
+    private const val LINK_MAX = 16 * 1024
+    private val USER_CODE = Regex("^[A-Z0-9]{4}-[A-Z0-9]{4}$")
+    private val DEVICE = Regex("^[A-Za-z0-9_-]{43}$")
+    private val VERIFY = Regex("^https://[a-z0-9.-]+(:\\d{1,5})?/[a-z0-9/_-]*app/#link=[A-Z0-9]{4}-[A-Z0-9]{4}$")
+    @Volatile private var device: String? = null
+
+    private fun cleanName(v: Any?): String = ((v as? String) ?: "").replace(TITLE_DROP, "").replace(Regex("\\s+"), " ").trim().take(40)
+
+    /** What the page may see of the answer to "start": {ok: true, user_code, verify, interval, expires_in} or
+     *  {ok: false, error: "error"}. Only exact shapes are taken; the device code is kept here. */
+    fun readLinkStart(status: Int, body: String?): org.json.JSONObject {
+        val out = org.json.JSONObject()
+        val j = json(body)
+        val user = j?.opt("user_code") as? String
+        val dev = j?.opt("device_code") as? String
+        val verify = j?.opt("verify") as? String
+        if (status != 200 || j == null || user == null || !USER_CODE.matches(user) || dev == null || !DEVICE.matches(dev) ||
+            verify == null || !VERIFY.matches(verify)) return out.put("ok", false).put("error", "error")
+        device = dev
+        out.put("ok", true).put("user_code", user).put("verify", verify)
+        out.put("interval", clampSecs((j.opt("interval") as? Number)?.toLong(), 2, 10, 3))
+        out.put("expires_in", clampSecs((j.opt("expires_in") as? Number)?.toLong(), 60, 3600, 900))
+        return out
+    }
+
+    /** What a poll says, with the link in it: {state: "pending"} | {state: "linked", link, name} | {state: "expired"} |
+     *  {state: "error"}. linkPoll takes the link out before the page sees the answer. */
+    fun readLinkPoll(status: Int, body: String?): org.json.JSONObject {
+        val out = org.json.JSONObject()
+        if (status == 404 || status == 410) return out.put("state", "expired")
+        if (status == 429) return out.put("state", "pending")
+        val j = json(body)
+        if (status != 200 || j == null) return out.put("state", "error")
+        if (j.optBoolean("pending", false)) return out.put("state", "pending")
+        val link = j.opt("link") as? String
+        if (link == null || !LINK.matches(link)) return out.put("state", "error")
+        return out.put("state", "linked").put("link", link).put("name", cleanName(j.opt("name")))
+    }
+
+    /** Asks the server for a code for this TV ([tv]: what this TV says about itself, TvReport.reportJson). Blocking.
+     *  {ok: false, error: "noserver"} when the site could not name a server. */
+    fun linkStart(kv: Kv, tv: org.json.JSONObject): org.json.JSONObject {
+        val base = baseNow(kv)
+        if (base.isEmpty()) { device = null; return org.json.JSONObject().put("ok", false).put("error", "noserver") }
+        val (status, body) = call("POST", "$base/v1/tv/link/start", tv.toString(), null, LINK_MAX)
+        val r = readLinkStart(status, body)
+        if (!r.optBoolean("ok", false)) device = null   // no code was asked for: nothing of an older request may be polled
+        return r
+    }
+
+    /** One look at whether the code was entered. Blocking. The page sees {state: "pending"}, {state: "linked", name},
+     *  {state: "expired"} or {state: "error"}. On "linked" the link is kept here, in this TV's private store. */
+    fun linkPoll(kv: Kv): org.json.JSONObject {
+        val dev = device ?: return org.json.JSONObject().put("state", "expired")
+        val base = baseNow(kv)
+        if (base.isEmpty()) return org.json.JSONObject().put("state", "error")
+        val (status, body) = call("POST", "$base/v1/tv/link/poll", org.json.JSONObject().put("device_code", dev).toString(), null, LINK_MAX)
+        val r = readLinkPoll(status, body)
+        if (r.optString("state") == "expired") {
+            if (device == dev) device = null
+        } else if (r.optString("state") == "linked") {
+            val link = r.optString("link")
+            r.remove("link")
+            val had = token(kv)
+            kv.put(K_LINK, link)
+            if (had != null && had != link) letGo(kv, had)
+            if (device == dev) device = null
+        }
         return r
     }
 }

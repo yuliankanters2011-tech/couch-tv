@@ -111,11 +111,11 @@
   // a Samsung, LG or VIDAA TV with no home computer shows no code under Set up from your phone (phoneLinkFn is null there),
   // so its steps lead with Couch TV Studio or the account page and only mention the code if the TV shows one
   var CODE_IF = "If your TV shows a code under Home settings, Set up from your phone, you can scan it with your phone instead.";
-  var TOWN_WEB = ["In Couch TV Studio on your phone, tap the widget, then Your details, and pick your town.", SEND, "Or sign in at couchtv.joshuaseage.com/account, open Your home and pick your town.", CODE_IF];
+  var TOWN_WEB = ["In Couch TV Studio on your phone, tap the widget, then Your details, and pick your town.", SEND, "Or sign in at yuliankanters2011-tech.github.io/couch-tv/app, open the Huishouden tab and pick your town.", CODE_IF];
   function both(android, web, extra) { extra = extra || []; return { android: android.concat(extra), web: web.concat(extra), vidaa: web.concat(extra) }; }
   var TOWN_OWN = both(TOWN, TOWN_WEB, ["Or for this widget only: hold OK on it, pick Edit on the TV, then Place."]);
   var BEACH = [OPEN, "Pick Set up from your phone and press OK.", "Scan the code with your phone, then search for the beach town nearest you and pick it.", "The swell shows within a minute (inland towns have no swell). Or in Couch TV Studio: tap the widget, then Your details."];
-  var BEACH_WEB = ["In Couch TV Studio on your phone, tap the widget, then Your details, and pick the beach town nearest you (inland towns have no swell).", SEND, "Or sign in at couchtv.joshuaseage.com/account, open Your home and pick the beach town nearest you.", CODE_IF];
+  var BEACH_WEB = ["In Couch TV Studio on your phone, tap the widget, then Your details, and pick the beach town nearest you (inland towns have no swell).", SEND, "Or sign in at yuliankanters2011-tech.github.io/couch-tv/app, open the Huishouden tab and pick the beach town nearest you.", CODE_IF];
   var BEACH_OWN = both(BEACH, BEACH_WEB, ["Or for this widget only: hold OK on it, pick Edit on the TV, then Beach."]);
   var PHOTOS_ANDROID = [OPEN, "Go down to Look and scenes, then down to Your photos.", "Pick Add photos from a USB drive or this TV, and choose up to 50 photos.", "Or put one photo in the widget itself, in Couch TV Studio."];
   var PHOTOS_LINK = [OPEN, "Go down to Look and scenes, then down to Your photos.", "Pick Add a photo from a web address, type the photo's address, then press OK.", "Or put one photo in the widget itself, in Couch TV Studio."];

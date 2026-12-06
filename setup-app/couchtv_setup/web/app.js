@@ -108,7 +108,7 @@
     var back = $("back");
     back.disabled = locked || step === "welcome" || step === "closed";
     back.hidden = step === "done";   // the home is where Back leads to, so it has none there
-    if ($("studio-top")) $("studio-top").hidden = step === "done" || !state.studio;
+    if ($("studio-top")) $("studio-top").hidden = step === "done" || !siteUrl();
     if ($("acct-menu")) { $("acct-menu").hidden = true; $("acct-top").setAttribute("aria-expanded", "false"); }
     // Setup has stopped: nothing left to sign out of or close (0.13.15 gate polish)
     if ($("close-top")) $("close-top").hidden = step === "closed";
@@ -210,8 +210,10 @@
   document.querySelectorAll("[data-info]").forEach(function (b) {
     b.addEventListener("click", function () { var t = $(b.dataset.info); t.hidden = !t.hidden; b.setAttribute("aria-expanded", String(!t.hidden)); });
   });
-  var HELP_URL = "https://couchtv.joshuaseage.com/help/";
-  function editorUrl() { return state.studio ? state.studio + "/design/" : ""; }
+  var HELP_URL = "https://yuliankanters2011-tech.github.io/couch-tv/";   // this fork: the person's own site
+  // Where "Open your Couch TV site" goes: the fork's own site (state.site), or a development Studio's editor
+  function editorUrl() { return state.studio ? state.studio + "/design/" : (state.site || ""); }
+  function siteUrl() { return state.studio ? state.studio + "/" : (state.site || ""); }
 
   // ---- the Setup home: the TV card says if Couch TV is up to date; Update shows only when a newer or required version exists ----
   var homeAt = 0;
@@ -1093,7 +1095,7 @@
     }
     if (r.account_error) { lines.push("Not linked. " + r.account_error); checkAccount(); }
     if (r.speed && r.speed.cls) {
-      lines.push("Measured how smoothly it draws: " + ({ a: "Slow", b: "Everyday", c: "Quick", d: "Fast" })[r.speed.cls] + (linked ? " (Couch TV Studio uses this)" : ""));
+      lines.push("Measured how smoothly it draws: " + ({ a: "Slow", b: "Everyday", c: "Quick", d: "Fast" })[r.speed.cls] + (linked ? " (your Couch TV site uses this)" : ""));
     }
     if (r.smart_kept) lines.push("Kept the Home Assistant the TV already had");
     if (r.apk && !r.kept_ontv) lines.push("Version " + r.apk.version + ", checked against " + r.apk.checked);
@@ -1152,8 +1154,8 @@
       text("fin-badge-text", name + " is ready");
       text("fin-lede", "Couch TV is your home screen. Press Home on your TV remote to see it.");
       // No account link in this Setup: the design reaches the TV by a code made on the website
-      if (state.studio) {
-        cta.href = state.studio + "/design/"; cta.hidden = false;
+      if (editorUrl()) {
+        cta.href = editorUrl(); cta.hidden = false;
        
       }
     } else if (linked) {
@@ -1161,8 +1163,8 @@
       $("fin-badge-tick").hidden = false; $("fin-badge-dot").hidden = true;
       text("fin-badge-text", name + " is ready");
       text("fin-lede", state.design ? "You now have the " + state.design + " design on your TV." : "Couch TV is your home screen.");
-      if (state.studio) {
-        cta.href = state.studio + "/design/"; cta.hidden = false;
+      if (editorUrl()) {
+        cta.href = editorUrl(); cta.hidden = false;
       }
     } else {
       badge.className = "pill warn";
@@ -1653,8 +1655,9 @@
   api("/api/info").then(function (i) {
     var h = i.helper || {};
     state.features = i.features || [];
-    state.studio = i.studio || null;
-    if (state.studio) { $("studio-top").href = state.studio + "/"; $("studio-top").hidden = false; }
+    state.studio = i.studio || null;   // a development Studio, when one is named
+    state.site = i.site || null;       // this fork: the person's own Couch TV site
+    if (siteUrl()) { $("studio-top").href = siteUrl(); $("studio-top").hidden = false; }
     $("helper-later").hidden = h.mode === "helper";
     helperToggle(h.mode === "helper");
     // opened from Downloads or a disk image: Mac runs it from a temporary copy that goes away. One line, once.

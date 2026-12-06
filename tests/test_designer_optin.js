@@ -80,26 +80,33 @@ ok(/setDesigner\(true\);\s+\/\/ typing a code is asking for Couch TV Studio/.tes
 ok(/\["designer", "designer"\], \["about", "info"\]/.test(app), "Home settings has a Couch TV Studio section");
 
 // 9. the design store: Couch TV Studio's own when config.json names none; "" turns it off; a preview never reaches it
-function code(search, cfg, withGate) {
+function code(search, cfg, withGate, tvos) {
   const mem = {};
   const sb = { location: { search: search || "" }, COUCH_CONFIG: cfg, localStorage: { getItem: (k) => mem[k] || null, setItem: (k, v) => { mem[k] = v; }, removeItem: (k) => { delete mem[k]; } }, setTimeout, clearTimeout, atob };
   sb.window = sb;
   if (withGate) sb.CouchDesigner = G;
+  if (tvos) sb.TVOS = tvos;   // the launcher (AccountLink.kt): accountServer() names this fork's own server
   vm.createContext(sb);
   vm.runInContext(fs.readFileSync(path.join(web, "design-code.js"), "utf8"), sb);
   return sb.window.CouchDesignCode;
 }
-ok(code("", {}, true).base() === G.DEFAULT_STORE, "no design_store: Couch TV Studio's own store");
-ok(code("", { design_store: "" }, true).base() === "", "design_store \"\": no store, so no Get a design and no sharing");
-ok(code("", { design_store: "https://designs.example" }, true).base() === "https://designs.example", "a design_store of its own wins");
-ok(code("?mock=1", {}, true).base() === "", "a browser preview never reaches the real store");
+// this fork: with no design_store the page asks the launcher's own server (never Couch TV Studio's store)
+const own = { accountServer: () => "https://couch-tv-cloud.example.workers.dev" };
+ok(code("", {}, true, own).base() === "https://couch-tv-cloud.example.workers.dev", "no design_store: this fork's own server, as the launcher names it");
+ok(code("", {}, true).base() === "", "no design_store and no launcher: no store at all");
+ok(code("", {}, true, { accountServer: () => "" }).base() === "" && code("", {}, true, { accountServer: () => "http://tv.example" }).base() === "" &&
+  code("", {}, true, {}).base() === "" && code("", {}, true, { accountServer: () => { throw new Error("no"); } }).base() === "", "an app with no server yet, a plain http address, no answer, or one that fails: no store");
+ok(code("", { design_store: "" }, true, own).base() === "", "design_store \"\": no store, so no Get a design and no sharing");
+ok(code("", { design_store: "https://designs.example" }, true, own).base() === "https://designs.example", "a design_store of its own wins");
+ok(code("?mock=1", {}, true, own).base() === "", "a browser preview never reaches the real store");
 ok(code("", {}, false).base() === "", "without the gate loaded, nothing changes");
-ok(/^https:\/\/[a-z0-9.-]+$/.test(G.DEFAULT_STORE), "the default store is https with no path");
+// and the page itself never asks Couch TV Studio's store on its own (the gate keeps that address for upstream's own code)
+ok(!/DEFAULT_STORE/.test(fs.readFileSync(path.join(web, "design-code.js"), "utf8")), "design-code.js never asks Couch TV Studio's store");
 // option C (the on-TV app, no computer, no config.json): its config.js (Store.publicConfig) names no
 // store, so Get a design and Share this home use Couch TV Studio's own; Settings, More, Designs,
 // the Your design switch is the off switch there
 const onTv = { people: [], weather: { place: "Town" }, tvs: [{ id: "this-tv", name: "This TV" }], default_tv: "this-tv", mode: "on-tv" };
-ok(code("", onTv, true).base() === G.DEFAULT_STORE, "option C: the on-TV app's config gets Couch TV Studio's own store");
+ok(code("", onTv, true).base() === "", "option C: the on-TV app's config names no store, and this fork never falls back to Couch TV Studio's");
 const ontvStore = fs.readFileSync(path.join(__dirname, "../on-tv/android/app/src/main/java/dev/couchtv/ontv/Store.kt"), "utf8");
 ok(/fun publicConfig\(\)/.test(ontvStore) && !/design_store/.test(ontvStore), "option C: the on-TV app never sets design_store, so the default applies");
 ok(/from\(tvHomeWeb\) \{ into\("tv"\); exclude\("mock\.js"\) \}/.test(fs.readFileSync(path.join(__dirname, "../on-tv/android/app/build.gradle.kts"), "utf8")), "option C: the on-TV app carries this branch's whole TV home (design.js, the catalogue, the gate)");

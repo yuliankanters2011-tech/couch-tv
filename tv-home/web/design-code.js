@@ -32,11 +32,17 @@
     var b = cleanBase(cfg.design_store);
     // a browser preview (mock.js) may point at a local store: ?designstore=http://127.0.0.1:5490
     if (!b && /[?&]mock\b/.test(Q)) { var m = /[?&]designstore=([^&]*)/.exec(Q); if (m) b = cleanBase(decodeURIComponent(m[1])); }
-    // no design_store in config.json at all: Couch TV Studio's own store (designer-gate.js). It is asked
-    // only when the person at the TV types a code or shares the home. "design_store": "" turns both
-    // off; a browser preview (?mock) never reaches it.
-    else if (!b && !/[?&]mock\b/.test(Q) && !Object.prototype.hasOwnProperty.call(cfg, "design_store") && window.CouchDesigner) b = window.CouchDesigner.DEFAULT_STORE;
+    // no design_store in config.json at all: this fork's own server, which the launcher looked up on the
+    // site (TVOS.accountServer, AccountLink.kt). It is asked only when the person at the TV types a code or
+    // gets a design the account sent. "design_store": "" turns it off, and so does an app that has no
+    // server yet; a browser preview (?mock) never reaches it. Never Couch TV Studio's store.
+    else if (!b && !/[?&]mock\b/.test(Q) && !Object.prototype.hasOwnProperty.call(cfg, "design_store")) b = ownServer();
     return b;
+  }
+  // The launcher's answer: "" until the site has named a server (a page with no launcher has none).
+  function ownServer() {
+    var T = window.TVOS;
+    try { return T && typeof T.accountServer === "function" ? cleanBase(T.accountServer()) : ""; } catch (e) { return ""; }
   }
   // a code as typed with the remote: a short one (ABCDE-FGHJK, any case, spaces and dashes ignored) or
   // the long one from the QR (CTV1-...). Anything else is not sent anywhere.
@@ -141,6 +147,23 @@
     if (!h || typeof h !== "object" || Array.isArray(h)) return null;
     if (!(typeof h.v === "number" && h.v % 1 === 0 && h.v >= 1) || !(typeof h.rev === "number" && h.rev % 1 === 0 && h.rev >= 0)) return null;
     var out = { v: h.v, rev: h.rev, at: typeof h.at === "string" ? h.at.slice(0, 40) : "" };
+    // this fork (docs/CLOUD.md): the apps of this TV as its account arranged them, sent with a design or with
+    // a wipe: the ones to put in front, in that order, and the ones to hide. Package names only, each checked
+    // (the answer is untrusted); anything else is left out. A pack without it says nothing about the apps.
+    var tvApps = h.tv && typeof h.tv === "object" && !Array.isArray(h.tv) && h.tv.apps && typeof h.tv.apps === "object" && !Array.isArray(h.tv.apps) ? h.tv.apps : null;
+    if (tvApps) {
+      var pkgs = function (list) {
+        var seen = {}, res = [];
+        if (!Array.isArray(list)) return res;
+        for (var i = 0; i < list.length && res.length < 300; i++) {
+          var p = list[i];
+          if (typeof p === "string" && p.length <= 200 && /^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)+$/.test(p) && !seen[p]) { seen[p] = true; res.push(p); }
+        }
+        return res;
+      };
+      var ord = pkgs(tvApps.order), hid = pkgs(tvApps.hidden);
+      if (ord.length || hid.length) out.tv = { apps: { order: ord, hidden: hid } };
+    }
     // a newer pack format: only people and town, if they read; wipe is a v1 word
     if (h.v === 1 && h.wipe === true) { out.wipe = true; return out; }
     if (Array.isArray(h.people)) {

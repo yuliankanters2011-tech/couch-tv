@@ -21,8 +21,8 @@ What it does
      and versionName are taken, this fork's own lines beside them are kept.
   6. Any other conflict: the merge is undone and the files are named. Exit 3.
   7. Checks that this fork's own pieces are still in the merged tree (the touch control, the update
-     address, the link to this fork's site, the release and site workflows). Exit 4 when one is
-     gone, the merge undone.
+     address, the link to this fork's site, the app and its Cloudflare server, the release, site and
+     cloud workflows). Exit 4 when one is gone, the merge undone.
   8. Commits the merge.
 
 Standard output is key=value lines, one a line:
@@ -70,16 +70,45 @@ KEEP = [
                             'addEventListener("touchstart", fingerStart',
                             'addEventListener("touchmove", fingerMove',
                             'addEventListener("touchend", fingerEnd', "function fingerKey(",
-                            "var SITE_URL ="]),
+                            "var SITE_URL =", "function makeitAsked(", "accountLinkStart",
+                            "function applyAccountApps(apps)"]),
     ("tv-home/web/app.css", ["html.has-touch"]),
-    ("tv-home/android/app/src/main/java/app/couchtv/launcher/MainActivity.kt", ["val touchApps = if (notTv)"]),
+    ("tv-home/web/design-code.js", ["function ownServer("]),
+    ("tv-home/web/i18n.js", ["link_tv_label"]),
+    ("tv-home/android/app/src/main/java/app/couchtv/launcher/MainActivity.kt", ["val touchApps = if (notTv)",
+                                                                               "fun accountLinkStart("]),
+    ("tv-home/android/app/src/main/java/app/couchtv/launcher/AccountLink.kt", ["const val SITE", "fun linkStart(",
+                                                                              "fun linkPoll("]),
+    ("setup-app/couchtv_setup/studio.py", ['DEFAULT_STUDIO = ""']),
     ("scripts/build-apk.sh", ["VERSION_CODE", "VERSION_NAME", "HOME_ONLY"]),
     ("scripts/next-release-version.py", []),
     ("scripts/sync-upstream.py", []),
     (".github/workflows/release.yml", []),
     (".github/workflows/upstream-sync.yml", []),
     (".github/workflows/pages.yml", []),
+    (".github/workflows/cloud.yml", []),
     ("site/index.html", []),
+    # the app on the site and its own server (docs/CLOUD.md)
+    ("site/server.json", []),
+    ("site/app/index.html", []),
+    ("site/app/app.js", ["CouchAPI"]),
+    ("site/app/api.js", []),
+    ("site/app/designer.js", []),
+    ("site/app/household.js", []),
+    ("site/app/tvs.js", []),
+    ("site/app/ui.js", []),
+    ("site/app/widget-info.js", []),
+    ("site/app/config.js", []),
+    ("site/app/app.css", []),
+    ("scripts/build-site.sh", []),
+    ("cloud/src/index.js", ['path === "/v1/tv/link/start"', '"/v1/designs/fetch"']),
+    ("cloud/schema.sql", ["CREATE TABLE IF NOT EXISTS tvs"]),
+    ("cloud/wrangler.toml", ['name = "couch-tv-cloud"']),
+    ("cloud/test/api.test.mjs", []),
+    ("docs/CLOUD.md", []),
+    ("tests/test_app_browser.mjs", []),
+    ("tests/test_tv_link_browser.mjs", []),
+    ("tests/test_tv_apps_browser.mjs", []),
 ]
 
 
@@ -361,7 +390,8 @@ def main():
         git("commit", "-m", f"Merge {a.upstream} {what} into {git('rev-parse', '--abbrev-ref', 'HEAD').stdout.strip()}",
             "-m", f"The original project's {what} ({upstream_url(url)}), merged by scripts/sync-upstream.py "
                   "(.github/workflows/upstream-sync.yml).\n\nThis fork's own parts stay: the touch control, updates "
-                  "from this fork's releases, and the version overrides in build.gradle.kts." + note)
+                  "from this fork's releases, the app with its own Cloudflare server, and the version overrides in "
+                  "build.gradle.kts." + note)
         head = git("rev-parse", "HEAD").stdout.strip()
         if git("rev-parse", "HEAD^2").stdout.strip() != commit:
             raise RuntimeError("the merge commit does not have the original project's commit as its second parent")

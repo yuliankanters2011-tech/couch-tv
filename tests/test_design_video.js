@@ -13,12 +13,12 @@ const vm = require("vm");
 
 const web = path.join(__dirname, "../tv-home/web");
 const noop = () => {};
-function sandbox(search) {
+function sandbox(search, cfg) {
   const sb = {
     location: { search: search || "", origin: "http://tv" },
     document: { documentElement: { classList: { add: noop, remove: noop, toggle: noop, contains: () => false }, setAttribute: noop, removeAttribute: noop }, addEventListener: noop },
     innerWidth: 1920, innerHeight: 1080, setTimeout, clearTimeout, atob: (s) => Buffer.from(s, "base64").toString("latin1"),
-    localStorage: { getItem: () => null, setItem: noop, removeItem: noop }, COUCH_CONFIG: {}
+    localStorage: { getItem: () => null, setItem: noop, removeItem: noop }, COUCH_CONFIG: cfg || {}
   };
   sb.window = sb;
   sb.parent = search ? {} : sb;   // the designer's preview sits in a frame
@@ -183,8 +183,11 @@ const light = CD.check({ v: 1, background: { image: JPEG, video: "backgrounds/lo
 ok(light.clean.background.video === "backgrounds/loop-rain.mp4", "a light design keeps its video");
 
 // 7. the page policy: videos only from this page, memory, the store and this TV's own video link
-const pol = G.policy({ media: C.mediaSources("https://videos.example.org/clip.mp4") });
-ok(pol.indexOf("media-src 'self' blob: " + G.DEFAULT_STORE + " https://videos.example.org;") >= 0, "the policy's media-src: this page, blob:, the store and the TV's own link (" + pol.match(/media-src [^;]*/)[0] + ")");
+// this fork: the store is the one config.json names (or the launcher's own server), never Couch TV Studio's
+const sbS = sandbox("", { design_store: "https://designs.example" });
+const pol = sbS.CouchDesigner.policy({ media: sbS.CouchDesignCode.mediaSources("https://videos.example.org/clip.mp4") });
+ok(pol.indexOf("media-src 'self' blob: https://designs.example https://videos.example.org;") >= 0, "the policy's media-src: this page, blob:, the store and the TV's own link (" + pol.match(/media-src [^;]*/)[0] + ")");
+ok(!/underseage|joshuaseage/.test(pol) && !/underseage|joshuaseage/.test(G.policy({ media: C.mediaSources("https://videos.example.org/clip.mp4") })), "with no store named, no host of Couch TV Studio's is in the policy");
 ok(!/media-src[^;]*https:;/.test(pol) && !/media-src[^;]* https: /.test(pol), "no longer any https host for videos");
 ok(G.policy({ media: ["javascript:", "*"] }) === G.policy() && G.policy("") === G.POLICY && G.policy().indexOf("media-src 'self' blob: https:;") >= 0, "no list, or only bad entries: the policy as it was (fonts aside)");
 ok(/media-src 'self' blob:;/.test(G.policy({ media: ["'self'", "blob:", "data:", "https://a.b/c"] })), "data: and a path are not origins: left out");

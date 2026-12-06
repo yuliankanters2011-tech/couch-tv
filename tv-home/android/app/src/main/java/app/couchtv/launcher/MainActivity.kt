@@ -67,6 +67,7 @@ class MainActivity : Activity() {
     private val main = Handler(Looper.getMainLooper())
     private val io = Executors.newSingleThreadExecutor()
     private val inboxBusy = java.util.concurrent.atomic.AtomicBoolean(false)   // one look at the account's TV inbox at a time
+    private val linkBusy = java.util.concurrent.atomic.AtomicBoolean(false)    // one link start or poll at a time
     private val banners = ConcurrentHashMap<String, ByteArray>()
     private val icons = ConcurrentHashMap<String, ByteArray>()
 
@@ -622,7 +623,6 @@ class MainActivity : Activity() {
     }
 
     private fun showWeb(base: String) {
-        val w = webView() ?: return
         loadFailed = false
         offline = false
         pageReady = false
@@ -632,9 +632,29 @@ class MainActivity : Activity() {
         if (!tv.isNullOrEmpty()) q.add("tv=$tv")
         if (!key.isNullOrEmpty()) q.add("key=$key")
         val qs = if (q.isEmpty()) "" else "?" + q.joinToString("&")
-        w.loadUrl("$base/tv/$qs")
+        loadPage("$base/tv/$qs")
         // Never a blank screen: if the page is slow, show the app grid until it arrives.
         main.postDelayed({ if (!pageReady) showFallback() }, SLOW_MS)
+    }
+
+    /**
+     * Loads the page, once this fork's own server is known (AccountLink: the site's server.json names it).
+     * The page asks for the address straight away (TVOS.accountServer), so the very first start waits for
+     * the lookup; a TV that is offline, or that looked a moment ago, starts at once. After that every
+     * start looks again in the background.
+     */
+    private fun loadPage(url: String) {
+        val w = webView() ?: return
+        val kv = AccountLink.kv(this)
+        if (AccountLink.studio(kv).isNotEmpty() || AccountLink.lookedUp(kv, System.currentTimeMillis())) {
+            w.loadUrl(url)
+            io.execute { AccountLink.server(kv) }
+            return
+        }
+        io.execute {
+            AccountLink.findServer(kv)
+            main.post { if (web === w && !pageReady) w.loadUrl(url) }
+        }
     }
 
     private fun makeWebView(): WebView = WebView(this).apply {
@@ -790,11 +810,10 @@ class MainActivity : Activity() {
      */
     private fun showOffline() {
         if (!hasOffline()) { showFallback(); return }
-        val w = webView() ?: return
         loadFailed = false
         offline = true
         val tv = prefs.getString("tv", null)
-        w.loadUrl("http://$OFFLINE_HOST/tv/index.html?offline=1" + (if (alone()) "&alone=1" else "") +
+        loadPage("http://$OFFLINE_HOST/tv/index.html?offline=1" + (if (alone()) "&alone=1" else "") +
             if (tv.isNullOrEmpty()) "" else "&tv=$tv")
     }
 
@@ -838,10 +857,10 @@ class MainActivity : Activity() {
         }
     }
 
-    // a debug build made with -PstudioTestUrl points the page's design_store at the same test site (AccountLink.testStoreBase)
+    // a debug build made with -PstudioTestUrl points the page's design_store at the same test site (AccountLink.testStoreLine)
     private fun offlineFile(path: String): WebResourceResponse {
         val r = offlineFileRaw(path)
-        val line = AccountLink.testStoreLine(AccountLink.testStoreBase())
+        val line = AccountLink.testStoreLine(BuildConfig.STUDIO_TEST.takeIf { BuildConfig.DEBUG && AccountLink.testSiteOk(it) })
         if (line.isEmpty() || path.removePrefix("/tv/") != "config.js" || r.statusCode != 200) return r
         val text = r.data.bufferedReader().readText() + line
         return WebResourceResponse("application/javascript", "utf-8", ByteArrayInputStream(text.toByteArray()))
@@ -1103,7 +1122,40 @@ class MainActivity : Activity() {
             val kv = AccountLink.kv(this@MainActivity)
             val had = AccountLink.token(kv)
             AccountLink.unlink(kv)
-            had?.let { AccountLink.letGo(it) }
+            had?.let { AccountLink.letGo(kv, it) }
+            return true
+        }
+
+        /** This fork's own server (the address the site's server.json names), "" while it is not known. */
+        @JavascriptInterface
+        fun accountServer(): String = AccountLink.studio(AccountLink.kv(this@MainActivity))
+
+        // Linking this TV to an account on its owner's own site (AccountLink.kt). The page shows the code and
+        // asks here; the device code and the link stay in Kotlin. One call at a time; the answers come back
+        // through tv.accountLinkStarted and tv.accountLinkPolled.
+        @JavascriptInterface
+        fun accountLinkStart(): Boolean {
+            if (!linkBusy.compareAndSet(false, true)) return false
+            val kv = AccountLink.kv(this@MainActivity)
+            io.execute {
+                val r = try { AccountLink.linkStart(kv, org.json.JSONObject(TvReport.reportJson(this@MainActivity))) }
+                    catch (e: Exception) { org.json.JSONObject().put("ok", false).put("error", "error") }
+                    finally { linkBusy.set(false) }
+                main.post { js("window.tv && window.tv.accountLinkStarted && window.tv.accountLinkStarted(" + JSONObject.quote(r.toString()) + ")") }
+            }
+            return true
+        }
+
+        @JavascriptInterface
+        fun accountLinkPoll(): Boolean {
+            if (!linkBusy.compareAndSet(false, true)) return false
+            val kv = AccountLink.kv(this@MainActivity)
+            io.execute {
+                val r = try { AccountLink.linkPoll(kv) }
+                    catch (e: Exception) { org.json.JSONObject().put("state", "error") }
+                    finally { linkBusy.set(false) }
+                main.post { js("window.tv && window.tv.accountLinkPolled && window.tv.accountLinkPolled(" + JSONObject.quote(r.toString()) + ")") }
+            }
             return true
         }
 
@@ -1118,7 +1170,7 @@ class MainActivity : Activity() {
             val kv = AccountLink.kv(this@MainActivity)
             if (!AccountLink.linked(kv) || !inboxBusy.compareAndSet(false, true)) return false
             io.execute {
-                val r = try { AccountLink.inbox(kv) } finally { inboxBusy.set(false) }
+                val r = try { AccountLink.inbox(kv) } catch (e: Exception) { org.json.JSONObject().put("state", "error") } finally { inboxBusy.set(false) }
                 main.post { js("window.tv && tv.accountInbox && tv.accountInbox(" + JSONObject.quote(r.toString()) + ")") }
             }
             return true
@@ -1126,12 +1178,13 @@ class MainActivity : Activity() {
 
         // The pool's readings or a switch, through the account (AccountLink.pool, lane C). The link never reaches the page;
         // the answer comes back through tv.accountPool. False: no link, or the page asked for something else.
+        // This fork's server has no pool: the answer is always "no" (AccountLink.pool).
         @JavascriptInterface
         fun accountPool(arg: String?): Boolean {
             val kv = AccountLink.kv(this@MainActivity)
             if (!AccountLink.linked(kv) || AccountLink.poolBody(arg) == null) return false
             io.execute {
-                val r = AccountLink.pool(kv, arg)
+                val r = try { AccountLink.pool(kv, arg) } catch (e: Exception) { org.json.JSONObject().put("ok", false).put("error", "error") }
                 main.post { js("window.tv && tv.accountPool && tv.accountPool(" + JSONObject.quote(r.toString()) + ")") }
             }
             return true

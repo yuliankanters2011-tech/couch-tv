@@ -1,11 +1,13 @@
-"""Release check on the BUILT Setup program: account linking must be switched on as shipped. (0.13.14 shipped with it off:
-every test set the switch itself, so no test ever saw the program the way a person gets it.)
+"""Release check on the BUILT Setup program, as this fork ships it (docs/CLOUD.md): Setup links no account by itself
+and never talks to the upstream Studio; the TV is linked on the TV itself with a code from the person's own Couch TV
+site. (Upstream 0.13.14 shipped with linking off by mistake: every test set the switch itself, so no test ever saw
+the program the way a person gets it.)
 
     python setup-app/tests/smoke_link.py "<path to the app's program>"
 
 Every COUCHTV_SETUP_* setting is removed first. Then:
-1. as shipped, the program says linking is live, at the real Studio address, and its page has the link boxes
-   (only this computer is asked: nothing is sent to Studio);
+1. as shipped, the program says linking is off, names no Studio, points at the person's own site, and its page has
+   the link boxes (only this computer is asked: nothing is sent anywhere);
 2. pointed at a pretend Studio on 127.0.0.1, with the switch still not set, typing a code and starting the device
    sign in must really reach it, and the person must come out signed in.
 """
@@ -21,7 +23,8 @@ import time
 import urllib.error
 import urllib.request
 
-STUDIO = "https://couchtv.joshuaseage.com"
+STUDIO = "https://studio.example"
+SITE = "https://yuliankanters2011-tech.github.io/couch-tv/app/"
 CODE = "ABCD-EFGH"
 got = []
 
@@ -94,8 +97,9 @@ class Running:
 def main(program):
     with Running(program, 8797) as s:
         acct = s.api("/api/account")
-        assert acct.get("mode") == "live", "this build ships with account linking switched off: " + json.dumps(acct)
-        assert acct.get("studio") == STUDIO, "this build talks to the wrong Studio: " + json.dumps(acct)
+        assert acct.get("mode") == "off", "this build must not link an account by itself: " + json.dumps(acct)
+        assert acct.get("studio") is None, "this build names a Studio as shipped: " + json.dumps(acct)
+        assert acct.get("site") == SITE, "this build points at the wrong site: " + json.dumps(acct)
         for el in ("acct-box", "acct-code", "acct-device", "fl-panel", "fl-go", "link-cta", "acct-out", "link-ask", "link-ask-yes", "link-ask-no"):
             assert f'id="{el}"' in s.page, "the page has no " + el
         said = s.api("/api/link-tv")

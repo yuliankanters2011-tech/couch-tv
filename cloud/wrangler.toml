@@ -1,0 +1,19 @@
+# Cloudflare Worker for this fork's own site (accounts, linked TVs, designs).
+# Local:  wrangler d1 execute couch-tv-cloud --local --file=schema.sql
+#         wrangler dev --local
+# Deployed by .github/workflows/cloud.yml, which fills in the real database_id.
+name = "couch-tv-cloud"
+main = "src/index.js"
+compatibility_date = "2025-01-01"
+
+[vars]
+# where the site lives (the link a TV shows, and the one origin allowed to use an account)
+SITE_URL = "https://yuliankanters2011-tech.github.io/couch-tv/"
+ALLOWED_ORIGINS = "https://yuliankanters2011-tech.github.io"
+# "1" only in .dev.vars: then 127.0.0.1 and localhost may use an account too
+DEV = "0"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "couch-tv-cloud"
+database_id = "00000000-0000-0000-0000-000000000000"

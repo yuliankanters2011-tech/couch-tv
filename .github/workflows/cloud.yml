@@ -1,0 +1,172 @@
+# Puts this fork's own server live: the Cloudflare Worker in cloud/ (accounts, linked TVs, designs)
+# and its D1 database. It runs on the owner's own free Cloudflare account; nothing is sent anywhere else.
+#
+# What the owner does once (see docs/CLOUD.md):
+#   1. make a free Cloudflare account;
+#   2. make an API token there (Account: Workers Scripts: Edit, Account: D1: Edit) and put it in this
+#      repository under Settings, Secrets and variables, Actions, as CLOUDFLARE_API_TOKEN;
+#   3. start this workflow (Actions, Cloud, Run workflow).
+# This workflow then makes the database if it is not there, makes the tables, puts the Worker live
+# and saves its address in site/server.json. That commit starts the Site workflow, which builds the
+# app with the address; the TV app reads the same file from the site when it starts.
+#
+# Every later push to main that changes cloud/ puts the newest Worker live. Running it by hand again
+# is safe: nothing is made twice and the photo key is kept once it is set.
+name: Cloud
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "cloud/**"
+      - ".github/workflows/cloud.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write      # only to save the server's address in site/server.json
+
+concurrency:
+  group: cloud
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-24.04
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      # only needed when the key can reach more than one Cloudflare account (Settings, Secrets and variables, Actions, Variables)
+      CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+      WRANGLER_SEND_METRICS: "false"
+    steps:
+      - name: Only from main
+        run: |
+          if [ "$GITHUB_REF" != "refs/heads/main" ]; then
+            echo "::error::The server is published from main only: this run is on ${GITHUB_REF#refs/heads/}."
+            exit 1
+          fi
+
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Is the Cloudflare key there?
+        run: |
+          if [ -z "${CLOUDFLARE_API_TOKEN:-}" ]; then
+            echo "::error::There is no Cloudflare key in this repository yet. Make a free Cloudflare account, make an API token (Account: Workers Scripts: Edit, Account: D1: Edit) and save it here under Settings, Secrets and variables, Actions, as CLOUDFLARE_API_TOKEN. Then start this workflow again. docs/CLOUD.md has the steps."
+            exit 1
+          fi
+
+      - name: Install Wrangler
+        run: npm install --no-save --no-fund --no-audit wrangler@4
+
+      - name: Find or make the database
+        id: db
+        run: |
+          set -o pipefail
+          id="$(npx wrangler d1 list --json 2>/dev/null | node -e '
+            let s = "";
+            process.stdin.on("data", (d) => { s += d; }).on("end", () => {
+              try {
+                const all = JSON.parse(s.slice(s.indexOf("[")));
+                const mine = all.find((x) => x && x.name === "couch-tv-cloud");
+                process.stdout.write(mine ? String(mine.uuid || mine.id || "") : "");
+              } catch (e) { process.stdout.write(""); }
+            });')"
+          if [ -z "$id" ]; then
+            echo "The database does not exist yet: making it."
+            npx wrangler d1 create couch-tv-cloud --location weur 2>&1 | tee /tmp/create.txt
+            id="$(grep -oE '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}' /tmp/create.txt | head -1)"
+          fi
+          if [ -z "$id" ]; then
+            echo "::error::Cloudflare did not give a database id. Check that the key has D1: Edit for this account."
+            exit 1
+          fi
+          echo "Database: $id"
+          echo "id=$id" >> "$GITHUB_OUTPUT"
+
+      - name: Fill in the database id
+        env:
+          DB_ID: ${{ steps.db.outputs.id }}
+        run: |
+          sed "s/^database_id = .*/database_id = \"$DB_ID\"/" cloud/wrangler.toml > cloud/wrangler.deploy.toml
+          grep -q "^database_id = \"$DB_ID\"$" cloud/wrangler.deploy.toml
+
+      - name: Make the tables
+        run: npx wrangler d1 execute couch-tv-cloud --remote --config cloud/wrangler.deploy.toml --file cloud/schema.sql --yes
+
+      - name: Put the Worker live
+        id: deploy
+        run: |
+          set -o pipefail
+          if ! npx wrangler deploy --config cloud/wrangler.deploy.toml 2>&1 | tee /tmp/deploy.txt; then
+            echo "::error::Wrangler could not put the Worker live (see the log above). If it says the account has no workers.dev name yet: open https://dash.cloudflare.com, go to Workers & Pages, choose a name there, then start this workflow again."
+            exit 1
+          fi
+          url="$(grep -oE 'https://[a-z0-9.-]+\.workers\.dev' /tmp/deploy.txt | head -1)"
+          if [ -z "$url" ]; then
+            echo "::error::Wrangler did not print the server's address (a https://...workers.dev line). Copy it from the log above into site/server.json by hand, then run the Site workflow."
+            exit 1
+          fi
+          echo "url=$url" >> "$GITHUB_OUTPUT"
+
+      - name: The key that signs photo links
+        run: |
+          set -o pipefail
+          if npx wrangler secret list --config cloud/wrangler.deploy.toml 2>/dev/null | grep -q '"PHOTO_SECRET"'; then
+            echo "PHOTO_SECRET is already set: left as it is, so links already handed out keep working."
+          else
+            openssl rand -hex 32 | npx wrangler secret put PHOTO_SECRET --config cloud/wrangler.deploy.toml
+          fi
+
+      - name: Does the server answer?
+        env:
+          URL: ${{ steps.deploy.outputs.url }}
+        run: |
+          for i in 1 2 3 4 5 6; do
+            if curl -fsS --max-time 20 "$URL/v1/health" > /tmp/health.txt 2>/dev/null && grep -q '"photos":true' /tmp/health.txt; then
+              echo "The server answers: $(cat /tmp/health.txt)"
+              exit 0
+            fi
+            sleep 5
+          done
+          echo "::error::The Worker is live at $URL but did not answer /v1/health. Check the log of the step above."
+          exit 1
+
+      - name: Save the server's address for the site and the TV app
+        env:
+          GH_TOKEN: ${{ github.token }}
+          URL: ${{ steps.deploy.outputs.url }}
+        run: |
+          path=site/server.json
+          want="$(printf '{\n  "api": "%s"\n}\n' "$URL")"
+          if [ "$(cat "$path")" = "$want" ]; then
+            echo "site/server.json already names this address."
+            exit 0
+          fi
+          sha="$(gh api "repos/$GITHUB_REPOSITORY/contents/$path?ref=main" --jq .sha 2>/dev/null || true)"
+          args=(--method PUT "repos/$GITHUB_REPOSITORY/contents/$path"
+                -f message="Save the server's address: $URL" -f content="$(printf '%s' "$want" | base64 -w0)" -f branch=main)
+          if [ -n "$sha" ]; then args+=(-f sha="$sha"); fi
+          if ! gh api "${args[@]}" > /dev/null; then
+            echo "::error::The address could not be saved in site/server.json. Put it there by hand: {\"api\": \"$URL\"}, then run the Site workflow."
+            exit 1
+          fi
+          echo "Saved in site/server.json. That commit starts the Site workflow."
+
+      - name: Summary
+        env:
+          URL: ${{ steps.deploy.outputs.url }}
+        run: |
+          {
+            echo "### The server is live"
+            echo
+            echo "Address: \`$URL\`"
+            echo
+            echo "It is saved in \`site/server.json\`, and that commit starts the Site workflow: the app on the site"
+            echo "and the TV app both use this address from now on."
+            echo
+            echo "If the Site workflow fails saying GitHub Pages is not switched on: Settings, Pages, Source: GitHub Actions, Save."
+            echo "Then start the Site workflow once (Actions, Site, Run workflow)."
+          } >> "$GITHUB_STEP_SUMMARY"

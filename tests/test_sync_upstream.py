@@ -22,7 +22,17 @@ GRADLE = "tv-home/android/app/build.gradle.kts"
 APP_JS = "tv-home/web/app.js"
 FORK_ONLY = ("scripts/next-release-version.py", "scripts/sync-upstream.py",
              ".github/workflows/release.yml", ".github/workflows/upstream-sync.yml",
-             ".github/workflows/pages.yml", "site/index.html")
+             ".github/workflows/pages.yml", ".github/workflows/cloud.yml", "site/index.html",
+             # the app on the site and its own server (docs/CLOUD.md)
+             "site/server.json", "site/app/index.html", "site/app/app.js", "site/app/api.js", "site/app/designer.js",
+             "site/app/household.js", "site/app/tvs.js", "site/app/ui.js", "site/app/widget-info.js",
+             "site/app/config.js", "site/app/app.css", "scripts/build-site.sh", "cloud/src/index.js",
+             "cloud/schema.sql", "cloud/wrangler.toml", "cloud/test/api.test.mjs", "docs/CLOUD.md",
+             "tests/test_app_browser.mjs", "tests/test_tv_link_browser.mjs", "tests/test_tv_apps_browser.mjs",
+             # files the original project has too, with this fork's own lines in them
+             "tv-home/web/design-code.js", "tv-home/web/i18n.js",
+             "tv-home/android/app/src/main/java/app/couchtv/launcher/AccountLink.kt",
+             "setup-app/couchtv_setup/studio.py")
 
 # what the original project has in build.gradle.kts, and the two lines this fork added beside the version
 BASE_GRADLE_LINES = r"""
@@ -46,6 +56,9 @@ window.addEventListener("touchstart", fingerStart, { capture: true, passive: tru
 window.addEventListener("touchmove", fingerMove, { capture: true, passive: false });
 window.addEventListener("touchend", fingerEnd, { capture: true, passive: true });
 var row = "base row";
+function makeitAsked() {}
+var accountLinkStart = true;
+function applyAccountApps(apps) { return true; }
 """
 
 
@@ -84,7 +97,8 @@ class Sync(unittest.TestCase):
         (self.up / "tv-home/web/app.css").write_text("html.has-touch .apps { touch-action: none; }\n")
         (self.up / "tv-home/android/app/src/main/java/app/couchtv/launcher/MainActivity.kt").parent.mkdir(parents=True)
         (self.up / "tv-home/android/app/src/main/java/app/couchtv/launcher/MainActivity.kt").write_text(
-            "            val touchApps = if (notTv) packageManager.queryIntentActivities(q, 0) else emptyList()\n")
+            "            val touchApps = if (notTv) packageManager.queryIntentActivities(q, 0) else emptyList()\n"
+            "        fun accountLinkStart(): Boolean = true\n")
         (self.up / "scripts").mkdir()
         (self.up / "scripts/build-apk.sh").write_text("#!/bin/sh\n# VERSION_CODE VERSION_NAME HOME_ONLY\n")
         (self.up / "README.md").write_text("the original project\n")

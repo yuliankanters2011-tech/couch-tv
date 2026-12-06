@@ -460,12 +460,9 @@ def place_search(q):
     return {"places": [p for p in out if p["timezone"]]}
 
 
-def _studio_url():
-    """Where Open Couch TV Studio goes (only a link the person opens; nothing is sent there)."""
-    try:
-        return studio.base()
-    except TvError:
-        return studio.DEFAULT_STUDIO
+def _site_url():
+    """The person's own Couch TV site (this fork): only a link the person opens, nothing is sent there."""
+    return studio.SITE
 
 
 def helper_state():
@@ -699,7 +696,8 @@ def api(method, path, body):
         return helper_api(path[len("/api/helper/"):], body)
     if path == "/api/info":
         return {"os": OS, "connected": bool(S.tv), "facts": S.facts, "route": S.route, "ip": S.ip, "profile": S.profile,
-                "helper": helper_state(), "placement": placement.info(), "features": FEATURES, "studio": _studio_url()}
+                "helper": helper_state(), "placement": placement.info(), "features": FEATURES, "studio": studio.base() if studio.mode() == "live" else None,
+                "site": _site_url()}
     if path == "/api/reset-tv":
         # "Set up another TV": forget everything that belongs to the TV just done (the connection, its facts,
         # its health report, its row in the account). The sign in and the helper stay as they are.
@@ -785,7 +783,7 @@ def api(method, path, body):
         _remember(ip, room=room or None)
         return {"ok": True}
     if path == "/api/account":
-        return {"mode": studio.mode(), "studio": studio.base() if studio.mode() == "live" else None,
+        return {"mode": studio.mode(), "studio": studio.base() if studio.mode() == "live" else None, "site": _site_url(),
                 "account": S.link.account if S.link.token else None, "ask": _offer_view(),
                 "intent": S.intent, "smart_kind": S.smart_kind, "screen": screen_for_intent(S.intent),
                 "handoff": bool(S.handoff), "tv": S.link.tv and {k: S.link.tv.get(k) for k in ("tv_id", "design")}}

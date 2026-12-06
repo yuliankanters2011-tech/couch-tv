@@ -1,0 +1,4 @@
+# Copy to cloud/.dev.vars for local development (wrangler dev --local). Never deployed: the
+# "Cloud" workflow sets PHOTO_SECRET on the real Worker itself and leaves DEV at "0".
+DEV = "1"
+PHOTO_SECRET = "dev-only-photo-secret"
