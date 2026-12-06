@@ -32,7 +32,7 @@ Je doet dit één keer. Daarna gaat alles vanzelf als je iets naar `main` pusht.
 5. **Start de workflow "Cloud"** (Actions → Cloud → Run workflow). Die maakt de database `couch-tv-cloud`
    (in West-Europa) als die er nog niet is, maakt de tabellen, zet de Worker live, zet eenmalig de
    sleutel voor fotolinks (`PHOTO_SECRET`) en bewaart het adres van de server in `site/server.json`.
-6. **De workflow "Site"** start vanzelf door die laatste commit. Die zet de site en de app online.
+6. **De workflow "Site"** wordt daarna door "Cloud" gestart. Die zet de site en de app online.
 
 Klaar. De app op <https://yuliankanters2011-tech.github.io/couch-tv/app/> zegt nu niet meer dat de server
 nog niet gekoppeld is.

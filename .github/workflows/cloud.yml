@@ -7,8 +7,9 @@
 #      it in this repository under Settings, Secrets and variables, Actions, as CLOUDFLARE_API_TOKEN;
 #   3. start this workflow (Actions, Cloud, Run workflow).
 # This workflow then makes the database if it is not there, makes the tables, puts the Worker live
-# and saves its address in site/server.json. That commit starts the Site workflow, which builds the
-# app with the address; the TV app reads the same file from the site when it starts.
+# and saves its address in site/server.json. It then starts the Site workflow itself, which builds
+# the app with the address; the TV app reads the same file from the site when it starts. (A commit
+# made by a workflow's own token does not start other workflows, so the start is done on purpose.)
 #
 # Every later push to main that changes cloud/ puts the newest Worker live. Running it by hand again
 # is safe: nothing is made twice and the photo key is kept once it is set.
@@ -24,6 +25,7 @@ on:
 
 permissions:
   contents: write      # only to save the server's address in site/server.json
+  actions: write       # only to start the Site workflow after the server is live
 
 concurrency:
   group: cloud
@@ -137,6 +139,35 @@ jobs:
           echo "::error::The Worker is live at $URL but did not answer /v1/health. Check the log of the step above."
           exit 1
 
+      - name: Does an account work?
+        env:
+          URL: ${{ steps.deploy.outputs.url }}
+        run: |
+          # makes a throw-away account, reads it back and deletes it again: proves the tables are there
+          email="smoke-$(head -c 12 /dev/urandom | od -An -tx1 | tr -d ' \n')@example.com"
+          key="$(head -c 32 /dev/urandom | base64 | tr '+/' '-_' | tr -d '=\n')"
+          code="$(curl -sS --max-time 30 -o /tmp/signup.txt -w '%{http_code}' -X POST "$URL/v1/auth/signup" \
+                  -H 'Content-Type: application/json' --data "{\"email\":\"$email\",\"password_key\":\"$key\",\"name\":\"Smoke test\"}")"
+          if [ "$code" = "429" ]; then
+            echo "::warning::Cloudflare asks this runner's address to wait (too many sign-ups in a short time); the account check was skipped this time."
+            exit 0
+          fi
+          token="$(node -e 'try{process.stdout.write(String(JSON.parse(require("fs").readFileSync("/tmp/signup.txt","utf8")).token||""))}catch(e){}')"
+          if [ "$code" != "201" ] || [ -z "$token" ]; then
+            echo "::error::The server is live, but an account could not be made (answer $code: $(head -c 300 /tmp/signup.txt)). Look at the step 'Make the tables' above."
+            exit 1
+          fi
+          me="$(curl -sS --max-time 30 -o /tmp/me.txt -w '%{http_code}' "$URL/v1/auth/me" -H "Authorization: Bearer $token")"
+          if [ "$me" != "200" ]; then
+            echo "::error::An account was made, but could not be read back (answer $me: $(head -c 300 /tmp/me.txt))."
+            exit 1
+          fi
+          gone="$(curl -sS --max-time 30 -o /dev/null -w '%{http_code}' -X DELETE "$URL/v1/account" -H "Authorization: Bearer $token")"
+          if [ "$gone" != "200" ]; then
+            echo "::warning::The throw-away account ($email) could not be deleted (answer $gone); remove it by hand if you want to."
+          fi
+          echo "An account can be made, read back and deleted: the database works."
+
       - name: Save the server's address for the site and the TV app
         env:
           GH_TOKEN: ${{ github.token }}
@@ -144,7 +175,9 @@ jobs:
         run: |
           path=site/server.json
           want="$(printf '{\n  "api": "%s"\n}\n' "$URL")"
-          if [ "$(cat "$path")" = "$want" ]; then
+          # look at the file on main, not at the copy in this run: another run may have saved it already
+          have="$(gh api "repos/$GITHUB_REPOSITORY/contents/$path?ref=main" --jq .content 2>/dev/null | base64 -d || true)"
+          if [ "$have" = "$want" ]; then
             echo "site/server.json already names this address."
             exit 0
           fi
@@ -153,10 +186,25 @@ jobs:
                 -f message="Save the server's address: $URL" -f content="$(printf '%s' "$want" | base64 -w0)" -f branch=main)
           if [ -n "$sha" ]; then args+=(-f sha="$sha"); fi
           if ! gh api "${args[@]}" > /dev/null; then
-            echo "::error::The address could not be saved in site/server.json. Put it there by hand: {\"api\": \"$URL\"}, then run the Site workflow."
+            echo "::error::The address could not be saved in site/server.json. Put it there by hand: {\"api\":\"$URL\"}, then run the Site workflow."
             exit 1
           fi
-          echo "Saved in site/server.json. That commit starts the Site workflow."
+          echo "Saved in site/server.json."
+
+      - name: Start the Site workflow
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # a commit made with this workflow's own token does not start other workflows, so start it here
+          for i in 1 2 3 4 5; do
+            if gh workflow run pages.yml --ref main; then
+              echo "The Site workflow has been started: it builds the app with the server's address."
+              exit 0
+            fi
+            sleep 5
+          done
+          echo "::error::The server is live and its address is saved, but the Site workflow could not be started. Start it by hand: Actions, Site, Run workflow."
+          exit 1
 
       - name: Summary
         env:
@@ -167,7 +215,7 @@ jobs:
             echo
             echo "Address: \`$URL\`"
             echo
-            echo "It is saved in \`site/server.json\`, and that commit starts the Site workflow: the app on the site"
+            echo "It is saved in \`site/server.json\`, and the Site workflow has been started: the app on the site"
             echo "and the TV app both use this address from now on."
             echo
             echo "If the Site workflow fails saying GitHub Pages is not switched on: Settings, Pages, Source: GitHub Actions, Save."

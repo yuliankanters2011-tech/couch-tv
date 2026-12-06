@@ -5,7 +5,7 @@
 # tv-home/web). scripts/build-site.sh puts them together; this workflow only builds and uploads.
 #
 # The app's server (the Cloudflare Worker in cloud/, see .github/workflows/cloud.yml) is named in
-# site/server.json. The Cloud workflow saves the address there and that commit starts this workflow,
+# site/server.json. The Cloud workflow saves the address there and then starts this workflow,
 # so after the first set-up nothing has to be typed anywhere. While site/server.json is empty the
 # site is still built: the app then says that the server is not connected yet.
 #
